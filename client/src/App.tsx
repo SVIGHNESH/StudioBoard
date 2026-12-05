@@ -3,8 +3,8 @@ import { Board } from "./components/Board/Board";
 
 const serverUrl = import.meta.env.VITE_SERVER_URL || "http://localhost:3001";
 
-const createBoard = async () => {
-  const response = await fetch(`${serverUrl}/boards`, { method: "POST" });
+const createBoard = async (signal: AbortSignal) => {
+  const response = await fetch(`${serverUrl}/boards`, { method: "POST", signal });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const detail = data?.error ? ` - ${data.error}` : "";
@@ -30,6 +30,7 @@ function App() {
   }, []);
 
   useEffect(() => {
+    const controller = new AbortController();
     const init = async () => {
       const url = new URL(window.location.href);
       const existing = url.pathname.split("/").filter(Boolean)[0];
@@ -39,15 +40,18 @@ function App() {
       }
 
       try {
-        const id = await createBoard();
+        const id = await createBoard(controller.signal);
+        if (controller.signal.aborted) return;
         window.history.replaceState({}, "", `/${id}`);
         setBoardId(id);
       } catch (err) {
+        if (controller.signal.aborted) return;
         const message = err instanceof Error ? err.message : "Failed to create board";
         setError(message);
       }
     };
     init();
+    return () => controller.abort();
   }, []);
 
   if (!boardId) {
@@ -57,7 +61,7 @@ function App() {
           <div>
             <h2>Unable to create board</h2>
             <p>{error}</p>
-            <p>Check the server at http://localhost:3001 and your Supabase env vars.</p>
+            <p>Check that the board server is running at {serverUrl}.</p>
           </div>
         ) : (
           <div>Loading board...</div>

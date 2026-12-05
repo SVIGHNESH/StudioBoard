@@ -1,97 +1,42 @@
 import http from "http";
 import express from "express";
 import cors from "cors";
-import path from "path";
-import fs from "fs";
-import multer from "multer";
-import { Server } from "socket.io";
-import { registerSocketHandlers } from "./socket/handlers";
-// Supabase persistence commented out - using in-memory storage
-// import { createBoard } from "./db/boards";
+import { rateLimit } from "express-rate-limit";
 import { randomUUID } from "crypto";
+import { Server } from "socket.io";
+import { allowedHost, allowedOrigin, frontendOrigin, host, port, publicOrigin } from "./config";
+import { registerSocketHandlers } from "./socket/handlers";
+import { uploads } from "./uploads";
 
 const app = express();
-app.use(cors());
-app.use(express.json());
-
-const uploadsDir = path.join(process.cwd(), "uploads");
-if (!fs.existsSync(uploadsDir)) {
-  fs.mkdirSync(uploadsDir, { recursive: true });
-}
-
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    cb(null, uploadsDir);
-  },
-  filename: (_req, file, cb) => {
-    const extension = path.extname(file.originalname) || ".png";
-    const name = randomUUID();
-    cb(null, `${name}${extension}`);
-  },
-});
-
-const upload = multer({
-  storage,
-  limits: { fileSize: 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    if (!file.mimetype.startsWith("image/")) {
-      cb(new Error("Only image files are allowed"));
-      return;
-    }
-    cb(null, true);
-  },
-});
-
-app.get("/health", (_req, res) => {
-  res.json({ ok: true });
-});
-
-app.use(
-  "/uploads",
-  express.static(uploadsDir, {
-    setHeaders: (res) => {
-      res.setHeader("Access-Control-Allow-Origin", "*");
-    },
-  })
-);
-
-app.post("/uploads", upload.single("file"), (req, res) => {
-  if (!req.file) {
-    res.status(400).json({ error: "No file uploaded" });
+app.disable("x-powered-by");
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  if (!allowedHost(req.headers.host) || !allowedOrigin(req.headers.origin)) {
+    res.sendStatus(403);
     return;
   }
-  res.json({ url: `/uploads/${req.file.filename}` });
+  next();
 });
-
-app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
-  if (err && typeof err === "object" && "message" in err) {
-    res.status(400).json({ error: (err as Error).message });
+app.use(cors({ origin: (origin, callback) => callback(null, allowedOrigin(origin)) }));
+app.get("/", (_req, res) => {
+  if (frontendOrigin === publicOrigin) {
+    res.json({ service: "StudioBoard API", health: "/health" });
     return;
   }
-  next(err);
+  res.redirect(frontendOrigin + "/");
 });
-
-// In-memory board creation (replaces Supabase persistence)
-app.post("/boards", (_req, res) => {
-  try {
-    const id = randomUUID();
-    res.json({ id });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Unknown error";
-    res.status(500).json({ error: message });
-  }
+app.use("/uploads", uploads);
+app.get("/health", (_req, res) => res.json({ ok: true }));
+app.post("/boards", rateLimit({ windowMs: 60_000, limit: 60 }), (_req, res) => {
+  res.json({ id: randomUUID() });
 });
 
 const server = http.createServer(app);
 const io = new Server(server, {
-  cors: {
-    origin: "*",
-  },
+  cors: { origin: (origin, callback) => callback(null, allowedOrigin(origin)) },
+  allowRequest: (req, callback) => callback(null, allowedHost(req.headers.host) && allowedOrigin(req.headers.origin)),
+  maxHttpBufferSize: 256 * 1024,
 });
-
 registerSocketHandlers(io);
-
-const port = Number(process.env.PORT || 3001);
-server.listen(port, () => {
-  console.log(`Server listening on ${port}`);
-});
+server.listen(port, host, () => console.log(`Server listening on http://${host}:${port}`));

@@ -4,6 +4,7 @@ import path from "path";
 
 // https://vite.dev/config/
 export default defineConfig({
+  envDir: path.resolve(__dirname, ".."),
   plugins: [react()],
   resolve: {
     alias: {
@@ -12,9 +13,10 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    host: true,
+    host: "localhost",
+    strictPort: true,
     fs: {
-      allow: [path.resolve(__dirname, "..")],
+      allow: [__dirname, path.resolve(__dirname, "../shared/types")],
     },
   },
 });

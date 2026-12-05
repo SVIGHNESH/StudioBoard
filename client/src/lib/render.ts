@@ -98,7 +98,7 @@ export const renderPrimitive = (ctx: CanvasRenderingContext2D, primitive: Primit
       ctx.lineTo(primitive.end.x, primitive.end.y);
       ctx.stroke();
       break;
-    case "rect":
+    case "rect": {
       ctx.save();
       ctx.strokeStyle = primitive.stroke;
       ctx.lineWidth = primitive.strokeWidth;
@@ -114,6 +114,7 @@ export const renderPrimitive = (ctx: CanvasRenderingContext2D, primitive: Primit
       ctx.strokeRect(-primitive.width / 2, -primitive.height / 2, primitive.width, primitive.height);
       ctx.restore();
       break;
+    }
     case "ellipse":
       ctx.save();
       ctx.strokeStyle = primitive.stroke;

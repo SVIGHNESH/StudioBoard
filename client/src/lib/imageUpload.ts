@@ -43,8 +43,7 @@ const downscaleImage = async (file: File) => {
     throw new Error("Only image files are allowed");
   }
 
-  let sourceBlob: Blob = file;
-  let image = await loadImage(sourceBlob);
+  const image = await loadImage(file);
 
   let scale = Math.min(1, MAX_DIMENSION / Math.max(image.naturalWidth, image.naturalHeight));
   let width = Math.max(1, Math.round(image.naturalWidth * scale));
@@ -88,9 +87,7 @@ const downscaleImage = async (file: File) => {
   }
 
   URL.revokeObjectURL(image.src);
-  image = await loadImage(blob);
-
-  return { blob, width: image.naturalWidth, height: image.naturalHeight };
+  return { blob, width, height };
 };
 
 export const uploadImage = async (file: File, serverUrl: string): Promise<UploadResult> => {

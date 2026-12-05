@@ -13,18 +13,19 @@ uploads/  Uploaded images (local disk)
 
 ## Quick Start
 
-1. Copy `.env.example` to `.env` and set your server URL.
-
-```
-VITE_SERVER_URL=http://localhost:3001
-```
+Local development uses in-memory boards and needs no credentials.
+To configure another host, copy `.env.example` to `.env` at the project root.
+Set `VITE_SERVER_URL` to the public API origin and `CLIENT_ORIGINS` to the comma-separated frontend origins.
+Development binds to loopback by default.
+Opening the API root redirects to the first configured frontend origin.
 
 ## Install
 
-```
-npm --prefix server install
-npm --prefix client install
-npm --prefix shared install
+```sh
+npm ci
+npm --prefix server ci
+npm --prefix client ci
+npm --prefix shared ci
 ```
 
 ## Run
@@ -63,7 +64,8 @@ Studio Board was built to explore what it takes to make real-time collaboration 
 ## Usage
 
 1. Start the app with `npm run dev` and open `http://localhost:5173` in your browser.
-2. Share the URL with collaborators — every connected client joins the same board and sees live cursors and presence in real time.
+2. Share the generated board URL with collaborators.
+   Anyone with that URL can edit the board and use its shared undo history.
 3. Pick a tool from the toolbar:
    - **Select** — click to select, drag to move, use handles to resize/rotate.
    - **Pen** — freehand draw.
@@ -78,7 +80,7 @@ Studio Board was built to explore what it takes to make real-time collaboration 
 Contributions are welcome. Studio Board has three workspaces (`client`, `server`, `shared`) and changes often touch more than one — please keep them in sync.
 
 1. Fork the repo and create a feature branch off `main` (`feat/<short-name>` or `fix/<short-name>`).
-2. Install all workspaces (`npm --prefix client install && npm --prefix server install && npm --prefix shared install`) and verify `npm run dev` brings up both client and server cleanly.
+2. Follow the install steps above and verify `npm run dev` starts the client and server.
 3. If you add or change a primitive, tool, or socket event:
    - Update the types in `shared/` first so client and server stay aligned.
    - Emit and handle events on both sides; preserve the global undo/redo contract.
@@ -93,4 +95,10 @@ Please avoid committing `server/uploads/` contents, local `.env` files, or build
 
 - Images are uploaded to `server/uploads` and served from `/uploads`.
 - Client-side uploads are downscaled to stay under 1MB (PNG preserved only when transparency exists).
-- Data is in-memory on the server for primitives and presence.
+- Restarting the server clears drawings, presence, and undo history.
+- The server accepts generated UUID board links.
+- Each server process supports 64 in-memory boards.
+  Each board holds up to 4,096 drawings or 4 MiB of drawing data, with up to 256 recent undo actions within a 2 MiB history limit.
+- Only PNG and JPEG uploads are served, under generated filenames.
+  People with the image URL can read it.
+  The local upload directory has a 256 MiB storage budget.

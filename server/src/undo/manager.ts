@@ -1,57 +1,34 @@
 import type { Primitive } from "../../../shared/types/primitives";
 
-type HistoryAction =
-  | { type: "create"; id: string }
-  | { type: "delete"; snapshot: Primitive }
-  | { type: "update"; id: string; before: Primitive; after: Primitive };
+export type Edit = { before?: Primitive; after?: Primitive };
+type Entry = { edit: Edit; bytes: number };
 
-class UndoManager {
-  private undoStacks = new Map<string, HistoryAction[]>();
-  private redoStacks = new Map<string, HistoryAction[]>();
+export class UndoManager {
+  private past: Entry[] = [];
+  private future: Entry[] = [];
+  private bytes = 0;
 
-  private getStack(map: Map<string, HistoryAction[]>, boardId: string) {
-    if (!map.has(boardId)) {
-      map.set(boardId, []);
+  record(edit: Edit, bytes: number) {
+    for (const entry of this.future) this.bytes -= entry.bytes;
+    this.future.length = 0;
+    this.past.push({ edit, bytes });
+    this.bytes += bytes;
+    while (this.past.length > 256 || this.bytes > 2 * 1024 * 1024) {
+      this.bytes -= this.past.shift()!.bytes;
     }
-    return map.get(boardId)!;
   }
 
-  record(action: HistoryAction, boardId: string) {
-    const undoStack = this.getStack(this.undoStacks, boardId);
-    const redoStack = this.getStack(this.redoStacks, boardId);
-    undoStack.push(action);
-    redoStack.length = 0;
+  undo() {
+    const entry = this.past.pop();
+    if (!entry) return;
+    this.future.push(entry);
+    return entry.edit;
   }
 
-  recordCreate(boardId: string, primitiveId: string) {
-    this.record({ type: "create", id: primitiveId }, boardId);
-  }
-
-  recordDelete(boardId: string, snapshot: Primitive) {
-    this.record({ type: "delete", snapshot }, boardId);
-  }
-
-  recordUpdate(boardId: string, id: string, before: Primitive, after: Primitive) {
-    this.record({ type: "update", id, before, after }, boardId);
-  }
-
-  undo(boardId: string) {
-    const undoStack = this.getStack(this.undoStacks, boardId);
-    const redoStack = this.getStack(this.redoStacks, boardId);
-    const action = undoStack.pop();
-    if (!action) return null;
-    redoStack.push(action);
-    return action;
-  }
-
-  redo(boardId: string) {
-    const undoStack = this.getStack(this.undoStacks, boardId);
-    const redoStack = this.getStack(this.redoStacks, boardId);
-    const action = redoStack.pop();
-    if (!action) return null;
-    undoStack.push(action);
-    return action;
+  redo() {
+    const entry = this.future.pop();
+    if (!entry) return;
+    this.past.push(entry);
+    return entry.edit;
   }
 }
-
-export const undoManager = new UndoManager();

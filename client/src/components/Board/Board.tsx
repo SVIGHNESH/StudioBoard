@@ -25,6 +25,7 @@ type BoardProps = {
 export const Board = ({ boardId }: BoardProps) => {
   const {
     socket,
+    socketError,
     emitUndo,
     emitRedo,
     emitRename,
@@ -38,7 +39,6 @@ export const Board = ({ boardId }: BoardProps) => {
   const exportCanvas = useExport();
   const { primitives } = useBoardStore();
   const { setActiveTool } = useToolStore();
-  const [ready, setReady] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [transform, setTransform] = useState({ scale: 1, offsetX: 0, offsetY: 0 });
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -90,10 +90,6 @@ export const Board = ({ boardId }: BoardProps) => {
   };
 
   useEffect(() => {
-    setReady(true);
-  }, []);
-
-  useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
       const key = event.key.toLowerCase();
       if ((event.metaKey || event.ctrlKey) && key === "z") {
@@ -120,10 +116,6 @@ export const Board = ({ boardId }: BoardProps) => {
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
   }, [emitRedo, emitUndo, setActiveTool]);
-
-  if (!ready) {
-    return null;
-  }
 
   return (
     <div
@@ -152,7 +144,7 @@ export const Board = ({ boardId }: BoardProps) => {
         onExport={() => setExportOpen(true)}
         onUploadImage={(file) => handleUploadImage(file)}
       />
-      {uploadError && <div className={styles.uploadError}>{uploadError}</div>}
+      {(uploadError || socketError) && <div role="alert" className={styles.uploadError}>{uploadError || socketError}</div>}
       <ExportDialog
         isOpen={exportOpen}
         onClose={() => setExportOpen(false)}

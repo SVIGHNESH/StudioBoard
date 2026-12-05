@@ -12,8 +12,9 @@ type TextEditorProps = {
 };
 
 export const TextEditor = ({ primitive, isSelected, transform, onChange, onCommit }: TextEditorProps) => {
-  const [value, setValue] = useState(primitive.text);
+  const [draft, setValue] = useState(primitive.text);
   const [isEditing, setIsEditing] = useState(false);
+  const value = isEditing ? draft : primitive.text;
   const debouncedValue = useDebouncedValue(value, 250);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
@@ -31,12 +32,6 @@ export const TextEditor = ({ primitive, isSelected, transform, onChange, onCommi
   const height = primitive.height * scale;
 
   useEffect(() => {
-    if (!isEditing) {
-      setValue(primitive.text);
-    }
-  }, [isEditing, primitive.text]);
-
-  useEffect(() => {
     onChangeRef.current = onChange;
     onCommitRef.current = onCommit;
     primitiveIdRef.current = primitive.id;
@@ -46,12 +41,6 @@ export const TextEditor = ({ primitive, isSelected, transform, onChange, onCommi
   useEffect(() => {
     latestValueRef.current = value;
   }, [value]);
-
-  useEffect(() => {
-    if (isSelected) {
-      setIsEditing(true);
-    }
-  }, [isSelected]);
 
   useEffect(() => {
     if (!isEditing) return;
@@ -170,7 +159,11 @@ export const TextEditor = ({ primitive, isSelected, transform, onChange, onCommi
           });
         }}
         onInput={handleInput}
-        onFocus={() => setIsEditing(true)}
+        maxLength={32768}
+        onFocus={() => {
+          setValue(primitive.text);
+          setIsEditing(true);
+        }}
         onBlur={handleBlur}
         onMouseDown={(event) => event.stopPropagation()}
         style={{

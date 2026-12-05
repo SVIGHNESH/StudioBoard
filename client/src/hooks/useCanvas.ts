@@ -88,7 +88,7 @@ export const useCanvas = ({ onCreatePrimitive, onUpdatePrimitive, onDeletePrimit
     redraw();
   }, [redraw]);
 
-  useResizeObserver(containerRef.current, handleResize);
+  useResizeObserver(containerRef, handleResize);
 
   useEffect(() => {
     handleResize();

@@ -31,6 +31,7 @@ export const NameEditor = ({ onRename, onColorChange }: NameEditorProps) => {
     <div className={styles.wrapper}>
       <span className={styles.label}>You are</span>
       <input
+        maxLength={80}
         value={value}
         onChange={(event) => setValue(event.target.value)}
         onBlur={handleBlur}

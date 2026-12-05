@@ -12,7 +12,6 @@
   "license": "ISC",
   "type": "commonjs",
   "devDependencies": {
-    "concurrently": "^9.2.1",
-    "shadcn": "^3.8.5"
+    "concurrently": "^9.2.1"
   }
 }

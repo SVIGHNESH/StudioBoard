@@ -76,8 +76,9 @@ export const Canvas3D = ({ transform }: Canvas3DProps) => {
     camera.position.z = 800;
     cameraRef.current = camera;
 
+    const meshes = meshesRef.current;
     return () => {
-      meshesRef.current.forEach((group) => {
+      meshes.forEach((group) => {
         group.traverse((child: THREE.Object3D) => {
           if (child instanceof THREE.Mesh) {
             child.geometry.dispose();
@@ -97,7 +98,7 @@ export const Canvas3D = ({ transform }: Canvas3DProps) => {
           }
         });
       });
-      meshesRef.current.clear();
+      meshes.clear();
       renderer.dispose();
       if (renderer.domElement.parentNode) {
         renderer.domElement.parentNode.removeChild(renderer.domElement);

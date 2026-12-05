@@ -30,3 +30,6 @@ npm-debug.log*
 
 # Test coverage
 coverage/
+
+# Runtime image uploads
+server/uploads/

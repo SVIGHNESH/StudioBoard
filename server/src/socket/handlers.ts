@@ -1,242 +1,162 @@
-import type { Server, Socket } from "socket.io";
-import type {
-  BoardSyncPayload,
-  CursorMovePayload,
-  JoinPayload,
-  PrimitiveDeletePayload,
-  PrimitiveUpdatePayload,
-  UserRenamePayload,
-  UserUpdatePayload,
-} from "../../../shared/types/events";
+import type { Server } from "socket.io";
 import type { Primitive } from "../../../shared/types/primitives";
 import type { UserPresence } from "../../../shared/types/user";
-// Supabase persistence commented out - using in-memory storage
-// import { getBoardPrimitives, insertPrimitive, softDeletePrimitive, updatePrimitive } from "../db/primitives";
-import { undoManager } from "../undo/manager";
-import { SOCKET_EVENTS } from "./events";
+import { UndoManager, type Edit } from "../undo/manager";
+import { SOCKET_EVENTS as events } from "./events";
+import * as validate from "./validation";
 
-type BoardUsers = Map<string, UserPresence>;
-const boardUsers = new Map<string, BoardUsers>();
+class Board {
+  users = new Map<string, UserPresence>();
+  primitives = new Map<string, Primitive>();
+  history = new UndoManager();
+  private bytes = 0;
 
-// In-memory storage for primitives (replaces Supabase persistence)
-type StoredPrimitive = Primitive & { deleted_at?: string | null };
-const boardPrimitives = new Map<string, Map<string, StoredPrimitive>>();
-
-const getPrimitivesForBoard = (boardId: string): Map<string, StoredPrimitive> => {
-  if (!boardPrimitives.has(boardId)) {
-    boardPrimitives.set(boardId, new Map());
+  apply(before: Primitive | undefined, after: Primitive | undefined, record: boolean) {
+    const oldBytes = before ? Buffer.byteLength(JSON.stringify(before)) : 0;
+    const newBytes = after ? Buffer.byteLength(JSON.stringify(after)) : 0;
+    const total = this.bytes - oldBytes + newBytes;
+    if (record && (total > 4 * 1024 * 1024 || (!before && this.primitives.size >= 4096))) return false;
+    if (after) this.primitives.set(after.id, after);
+    else if (before) this.primitives.delete(before.id);
+    this.bytes = total;
+    if (record) {
+      const edit: Edit = {};
+      if (before) edit.before = before;
+      if (after) edit.after = after;
+      this.history.record(edit, oldBytes + newBytes);
+    }
+    return true;
   }
-  return boardPrimitives.get(boardId)!;
-};
-
-const getUsersForBoard = (boardId: string) => {
-  if (!boardUsers.has(boardId)) {
-    boardUsers.set(boardId, new Map());
-  }
-  return boardUsers.get(boardId)!;
-};
-
-const getSocketUser = (socket: Socket) => {
-  return socket.data.user as UserPresence | undefined;
-};
+}
 
 export const registerSocketHandlers = (io: Server) => {
-  io.on("connection", (socket) => {
-    socket.on(SOCKET_EVENTS.JOIN, (payload: JoinPayload) => {
-      const { boardId, user } = payload;
-      socket.data.boardId = boardId;
-      socket.data.user = user;
-
-      socket.join(boardId);
-
-      const users = getUsersForBoard(boardId);
-      users.set(user.sessionId, user);
-
-      // In-memory: get primitives that are not deleted
-      const primitivesMap = getPrimitivesForBoard(boardId);
-      const primitives = Array.from(primitivesMap.values()).filter(p => !p.deleted_at) as Primitive[];
-      const syncPayload: BoardSyncPayload = {
-        primitives,
-        users: Array.from(users.values()),
-      };
-
-      socket.emit(SOCKET_EVENTS.BOARD_SYNC, syncPayload);
-      socket.to(boardId).emit(SOCKET_EVENTS.USER_JOINED, user);
-    });
-
-    socket.on(SOCKET_EVENTS.PRIMITIVE_CREATE, (primitive: Primitive) => {
-      const boardId = socket.data.boardId as string | undefined;
-      if (!boardId) return;
-
-      // In-memory: store the primitive
-      const primitivesMap = getPrimitivesForBoard(boardId);
-      const stored = { ...primitive, deleted_at: null };
-      primitivesMap.set(primitive.id, stored);
-      
-      undoManager.recordCreate(boardId, stored.id);
-      io.to(boardId).emit(SOCKET_EVENTS.PRIMITIVE_CREATED, stored);
-    });
-
-    socket.on(SOCKET_EVENTS.PRIMITIVE_UPDATE, (payload: PrimitiveUpdatePayload) => {
-      const boardId = socket.data.boardId as string | undefined;
-      if (!boardId) return;
-
-      // In-memory: update the primitive
-      const primitivesMap = getPrimitivesForBoard(boardId);
-      const existing = primitivesMap.get(payload.id);
-      if (existing) {
-        const before = { ...existing } as Primitive;
-        Object.assign(existing, payload.changes);
-        const after = { ...existing } as Primitive;
-        undoManager.recordUpdate(boardId, payload.id, before, after);
-        io.to(boardId).emit(SOCKET_EVENTS.PRIMITIVE_UPDATED, payload);
+  const boards = new Map<string, Board>();
+  io.on("connection", socket => {
+    let board: Board | undefined;
+    let boardId = "";
+    let room = "";
+    let user: UserPresence;
+    let count = 0;
+    let resetAt = 0;
+    socket.use((_packet, next) => {
+      const now = Date.now();
+      if (now >= resetAt) {
+        count = 0;
+        resetAt = now + 1000;
       }
+      if (++count > 300) socket.disconnect(true);
+      else next();
     });
 
-    socket.on(SOCKET_EVENTS.PRIMITIVE_DELETE, (payload: PrimitiveDeletePayload) => {
-      const boardId = socket.data.boardId as string | undefined;
-      if (!boardId) return;
-
-      // In-memory: soft delete the primitive
-      const primitivesMap = getPrimitivesForBoard(boardId);
-      const existing = primitivesMap.get(payload.id);
-      if (existing) {
-        const snapshot = { ...existing } as Primitive;
-        undoManager.recordDelete(boardId, snapshot);
-        existing.deleted_at = new Date().toISOString();
-        primitivesMap.set(payload.id, existing);
+    socket.on(events.JOIN, input => {
+      const parsed = validate.join.safeParse(input);
+      if (board) return;
+      if (!parsed.success) {
+        socket.emit("board:error", "Invalid board link or user profile.");
+        return;
       }
-      io.to(boardId).emit(SOCKET_EVENTS.PRIMITIVE_DELETED, payload);
-    });
-
-    socket.on(SOCKET_EVENTS.CURSOR_MOVE, (payload: CursorMovePayload) => {
-      const boardId = socket.data.boardId as string | undefined;
-      const user = getSocketUser(socket);
-      if (!boardId || !user) return;
-      socket.to(boardId).emit(SOCKET_EVENTS.CURSOR_MOVED, {
-        sessionId: user.sessionId,
-        x: payload.x,
-        y: payload.y,
-      });
-    });
-
-    socket.on(SOCKET_EVENTS.USER_RENAME, (payload: UserRenamePayload) => {
-      const boardId = socket.data.boardId as string | undefined;
-      const user = getSocketUser(socket);
-      if (!boardId || !user) return;
-
-      const users = getUsersForBoard(boardId);
-      const updated = { ...user, name: payload.name };
-      users.set(user.sessionId, updated);
-      socket.data.user = updated;
-      io.to(boardId).emit(SOCKET_EVENTS.USER_RENAMED, {
-        sessionId: user.sessionId,
-        name: payload.name,
-      });
-    });
-
-    socket.on(SOCKET_EVENTS.USER_UPDATE, (payload: UserUpdatePayload) => {
-      const boardId = socket.data.boardId as string | undefined;
-      const user = getSocketUser(socket);
-      if (!boardId || !user) return;
-
-      const users = getUsersForBoard(boardId);
-      const updated = { ...user, ...payload } as UserPresence;
-      users.set(user.sessionId, updated);
-      socket.data.user = updated;
-      io.to(boardId).emit(SOCKET_EVENTS.USER_UPDATED, {
-        sessionId: user.sessionId,
-        ...payload,
-      });
-    });
-
-    socket.on(SOCKET_EVENTS.UNDO, () => {
-      const boardId = socket.data.boardId as string | undefined;
-      if (!boardId) return;
-
-      const action = undoManager.undo(boardId);
-      if (!action) return;
-
-      const primitivesMap = getPrimitivesForBoard(boardId);
-      if (action.type === "create") {
-        const existing = primitivesMap.get(action.id);
-        if (existing) {
-          existing.deleted_at = new Date().toISOString();
-          primitivesMap.set(action.id, existing);
-        }
-        io.to(boardId).emit(SOCKET_EVENTS.PRIMITIVE_DELETED, { id: action.id });
+      boardId = parsed.data.boardId;
+      if (!boards.has(boardId) && boards.size >= 64) {
+        socket.emit("board:error", "The server has reached its board limit.");
+        return;
       }
+      board = boards.get(boardId) ?? new Board();
+      boards.set(boardId, board);
+      room = `board:${boardId}`;
+      user = { ...parsed.data.user, sessionId: socket.id };
+      board.users.set(socket.id, user);
+      socket.join(room);
+      socket.emit(events.BOARD_SYNC, { primitives: [...board.primitives.values()], users: [...board.users.values()] });
+      socket.to(room).emit(events.USER_JOINED, user);
+    });
 
-      if (action.type === "delete") {
-        const restored = { ...action.snapshot, deleted_at: null } as StoredPrimitive;
-        primitivesMap.set(action.snapshot.id, restored);
-        io.to(boardId).emit(SOCKET_EVENTS.PRIMITIVE_CREATED, restored);
+    const apply = (before: Primitive | undefined, after: Primitive | undefined, record = true) => {
+      if (!board) return;
+      if (!board.apply(before, after, record)) {
+        socket.emit("board:error", "The board is full. Remove some drawings to continue.");
+        if (before) socket.emit(events.PRIMITIVE_UPDATED, { id: before.id, changes: before });
+        else if (after) socket.emit(events.PRIMITIVE_DELETED, { id: after.id });
+        return;
       }
-
-      if (action.type === "update") {
-        const existing = primitivesMap.get(action.id);
-        if (existing) {
-          Object.assign(existing, action.before, { deleted_at: existing.deleted_at ?? null });
-          primitivesMap.set(action.id, existing);
-        } else {
-          primitivesMap.set(action.id, { ...action.before, deleted_at: null } as StoredPrimitive);
-        }
-        io.to(boardId).emit(SOCKET_EVENTS.PRIMITIVE_UPDATED, {
-          id: action.id,
-          changes: action.before,
+      if (after && before) {
+        io.to(room).emit(events.PRIMITIVE_UPDATED, {
+          id: after.id, changes: after, ...(record && { sessionId: socket.id }),
         });
+      } else if (after) io.to(room).emit(events.PRIMITIVE_CREATED, after);
+      else if (before) io.to(room).emit(events.PRIMITIVE_DELETED, { id: before.id });
+    };
+
+    socket.on(events.PRIMITIVE_CREATE, input => {
+      if (!board) return;
+      if (!validate.validPrimitive(input) || board.primitives.has(input.id)) {
+        socket.emit("board:error", "The drawing could not be saved.");
+        const parsed = validate.remove.safeParse({ id: input?.id });
+        if (parsed.success) {
+          const existing = board.primitives.get(parsed.data.id);
+          if (existing) socket.emit(events.PRIMITIVE_UPDATED, { id: existing.id, changes: existing });
+          else socket.emit(events.PRIMITIVE_DELETED, parsed.data);
+        }
+        return;
       }
+      apply(undefined, { ...input, createdBy: socket.id });
     });
 
-    socket.on(SOCKET_EVENTS.REDO, () => {
-      const boardId = socket.data.boardId as string | undefined;
-      if (!boardId) return;
-
-      const action = undoManager.redo(boardId);
-      if (!action) return;
-
-      const primitivesMap = getPrimitivesForBoard(boardId);
-      if (action.type === "create") {
-        const existing = primitivesMap.get(action.id);
-        if (existing) {
-          existing.deleted_at = null;
-          primitivesMap.set(action.id, existing);
-          io.to(boardId).emit(SOCKET_EVENTS.PRIMITIVE_CREATED, existing);
-        }
+    socket.on(events.PRIMITIVE_UPDATE, input => {
+      const parsed = validate.update.safeParse(input);
+      if (!board || !parsed.success) return;
+      const { id, changes } = parsed.data;
+      const before = board.primitives.get(id);
+      if (!before) return;
+      const after = { ...before, ...changes };
+      if (["id", "type", "createdBy"].some(key => key in changes)
+          || !validate.validPrimitive(after)) {
+        socket.emit("board:error", "The drawing change could not be saved.");
+        socket.emit(events.PRIMITIVE_UPDATED, { id, changes: before });
+        return;
       }
+      apply(before, after);
+    });
 
-      if (action.type === "delete") {
-        const existing = primitivesMap.get(action.snapshot.id);
-        if (existing) {
-          existing.deleted_at = new Date().toISOString();
-          primitivesMap.set(action.snapshot.id, existing);
-        }
-        io.to(boardId).emit(SOCKET_EVENTS.PRIMITIVE_DELETED, { id: action.snapshot.id });
-      }
+    socket.on(events.PRIMITIVE_DELETE, input => {
+      const parsed = validate.remove.safeParse(input);
+      if (!board || !parsed.success) return;
+      const before = board.primitives.get(parsed.data.id);
+      if (before) apply(before, undefined);
+    });
 
-      if (action.type === "update") {
-        const existing = primitivesMap.get(action.id);
-        if (existing) {
-          Object.assign(existing, action.after, { deleted_at: existing.deleted_at ?? null });
-          primitivesMap.set(action.id, existing);
-        } else {
-          primitivesMap.set(action.id, { ...action.after, deleted_at: null } as StoredPrimitive);
-        }
-        io.to(boardId).emit(SOCKET_EVENTS.PRIMITIVE_UPDATED, {
-          id: action.id,
-          changes: action.after,
-        });
-      }
+    socket.on(events.CURSOR_MOVE, input => {
+      const parsed = validate.cursor.safeParse(input);
+      if (board && parsed.success) socket.to(room).volatile.emit(events.CURSOR_MOVED, { ...parsed.data, sessionId: socket.id });
+    });
+
+    socket.on(events.USER_RENAME, input => {
+      const parsed = validate.rename.safeParse(input);
+      if (!board || !parsed.success) return;
+      user.name = parsed.data.name;
+      io.to(room).emit(events.USER_RENAMED, { sessionId: socket.id, name: user.name });
+    });
+    socket.on(events.USER_UPDATE, input => {
+      const parsed = validate.profile.safeParse(input);
+      if (!board || !parsed.success) return;
+      if (parsed.data.name) user.name = parsed.data.name;
+      if (parsed.data.color) user.color = parsed.data.color;
+      io.to(room).emit(events.USER_UPDATED, user);
+    });
+
+    socket.on(events.UNDO, () => {
+      const edit = board?.history.undo();
+      if (edit) apply(edit.after, edit.before, false);
+    });
+    socket.on(events.REDO, () => {
+      const edit = board?.history.redo();
+      if (edit) apply(edit.before, edit.after, false);
     });
 
     socket.on("disconnect", () => {
-      const boardId = socket.data.boardId as string | undefined;
-      const user = getSocketUser(socket);
-      if (!boardId || !user) return;
-
-      const users = getUsersForBoard(boardId);
-      users.delete(user.sessionId);
-      socket.to(boardId).emit(SOCKET_EVENTS.USER_LEFT, { sessionId: user.sessionId });
+      if (!board) return;
+      board.users.delete(socket.id);
+      socket.to(room).emit(events.USER_LEFT, { sessionId: socket.id });
+      if (!board.users.size && !board.primitives.size) boards.delete(boardId);
     });
   });
 };
