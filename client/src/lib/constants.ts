@@ -9,6 +9,7 @@ export const SOCKET_EVENTS = {
   PRIMITIVE_DELETED: "primitive:deleted",
   CURSOR_MOVE: "cursor:move",
   CURSOR_MOVED: "cursor:moved",
+  DRAFT: "draft",
   USER_RENAME: "user:rename",
   USER_UPDATE: "user:update",
   USER_UPDATED: "user:updated",

@@ -1,124 +1,144 @@
-import { useEffect, useMemo } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { useCanvas } from "../../hooks/useCanvas";
 import { useBoardStore } from "../../stores/boardStore";
 import { useToolStore } from "../../stores/toolStore";
-import type { Primitive } from "shared/primitives";
+import { useViewStore } from "../../stores/viewStore";
+import type { Primitive, TextPrimitive } from "shared/primitives";
 import { TextEditor } from "../TextEditor/TextEditor";
 import { SelectionOverlay } from "../SelectionOverlay/SelectionOverlay";
-import { Canvas3D } from "../Canvas3D/Canvas3D";
 import styles from "./Canvas.module.css";
+
+// three.js is most of the bundle and only boards with 3D shapes need it.
+const Canvas3D = lazy(() => import("../Canvas3D/Canvas3D").then((module) => ({ default: module.Canvas3D })));
 
 type CanvasProps = {
   onCreatePrimitive: (primitive: Primitive) => void;
-  onUpdatePrimitive: (id: string, changes: Partial<Primitive>) => void;
+  onUpdatePrimitive: (id: string, changes: Partial<Primitive>, transient?: boolean) => void;
   onDeletePrimitive: (id: string) => void;
   onCursorMove: (x: number, y: number) => void;
-  onTransformChange: (transform: { scale: number; offsetX: number; offsetY: number }) => void;
+  onDraft: (draft: Primitive) => void;
+  onDraftEnd: (id: string, committed: boolean) => void;
 };
 
-export const Canvas = ({ onCreatePrimitive, onUpdatePrimitive, onDeletePrimitive, onCursorMove, onTransformChange }: CanvasProps) => {
-  const { primitives } = useBoardStore();
-  const { activeTool } = useToolStore();
+const cursorClasses: Record<string, string> = {
+  pen: "cursor-pen",
+  eraser: "cursor-eraser",
+  text: "cursor-text",
+  select: "cursor-select",
+};
+
+export const Canvas = ({
+  onCreatePrimitive,
+  onUpdatePrimitive,
+  onDeletePrimitive,
+  onCursorMove,
+  onDraft,
+  onDraftEnd,
+}: CanvasProps) => {
+  const activeTool = useToolStore((state) => state.activeTool);
+  const gridRef = useRef<HTMLDivElement | null>(null);
 
   const {
-    canvasRef,
+    sceneRef,
+    inputRef,
     containerRef,
-    draftPrimitive,
     selectedId,
     selectedTextId,
     setSelectedTextId,
-    setDraftPrimitive,
-    transform,
+    draftText,
+    changeDraftText,
+    commitDraftText,
+    cancelDraft,
     handlePointerDown,
     handlePointerMove,
     handlePointerUp,
-    handleWheel,
-  } = useCanvas({
-    onCreatePrimitive,
-    onUpdatePrimitive,
-    onDeletePrimitive,
-    onCursorMove,
-  });
+  } = useCanvas({ onCreatePrimitive, onUpdatePrimitive, onDeletePrimitive, onCursorMove, onDraft, onDraftEnd });
 
-  const textPrimitives = useMemo(
-    () => primitives.filter((primitive) => primitive.type === "text"),
-    [primitives]
+  // Each selector returns the same object until that one primitive changes, so
+  // edits elsewhere on the board do not re-render this component.
+  const selectedPrimitive = useBoardStore((state) =>
+    selectedId ? (state.primitives.find((primitive) => primitive.id === selectedId) ?? null) : null
+  );
+  const selectedText = useBoardStore((state) => {
+    if (!selectedTextId) return null;
+    const primitive = state.primitives.find((item) => item.id === selectedTextId);
+    return primitive?.type === "text" ? primitive : null;
+  });
+  const activeText = draftText ?? selectedText;
+  const has3d = useBoardStore((state) => state.primitives.some((primitive) => primitive.type === "shape3d"));
+
+  const updateTransient = useCallback(
+    (id: string, changes: Partial<Primitive>) => onUpdatePrimitive(id, changes, true),
+    [onUpdatePrimitive]
+  );
+  const commit = useCallback((id: string) => onUpdatePrimitive(id, {}, false), [onUpdatePrimitive]);
+
+  const changeText = useCallback(
+    (id: string, changes: Partial<TextPrimitive>) => {
+      if (!changeDraftText(id, changes)) updateTransient(id, changes);
+    },
+    [changeDraftText, updateTransient]
   );
 
-  const selectedPrimitive = useMemo(
-    () => primitives.find((primitive) => primitive.id === selectedId) || null,
-    [primitives, selectedId]
+  const commitText = useCallback(
+    (id: string) => {
+      if (commitDraftText(id)) return;
+      setSelectedTextId((current) => (current === id ? null : current));
+      const primitive = useBoardStore.getState().primitives.find((item) => item.id === id);
+      // Text that was emptied would stay on the board as an invisible box.
+      if (primitive?.type === "text" && primitive.text.trim() === "") onDeletePrimitive(id);
+      else commit(id);
+    },
+    [commit, commitDraftText, onDeletePrimitive, setSelectedTextId]
   );
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setDraftPrimitive(null);
-        setSelectedTextId(null);
-      }
+      if (event.key === "Escape") cancelDraft();
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [setDraftPrimitive, setSelectedTextId]);
+  }, [cancelDraft]);
 
-  useEffect(() => {
-    onTransformChange(transform);
-  }, [onTransformChange, transform]);
-
-  const minor = 20 * transform.scale;
-  const major = 100 * transform.scale;
-  const backgroundSize = `${minor}px ${minor}px, ${minor}px ${minor}px, ${major}px ${major}px, ${major}px ${major}px`;
-  const backgroundPosition = `${transform.offsetX}px ${transform.offsetY}px, ${transform.offsetX}px ${transform.offsetY}px, ${transform.offsetX}px ${transform.offsetY}px, ${transform.offsetX}px ${transform.offsetY}px`;
-
-  const cursorClass = (() => {
-    if (activeTool === "pen") return "cursor-pen";
-    if (activeTool === "eraser") return "cursor-eraser";
-    if (activeTool === "text") return "cursor-text";
-    if (activeTool === "select") return "cursor-select";
-    return "cursor-shape";
-  })();
+  // The grid follows the viewport without a React render.
+  useLayoutEffect(() => {
+    const apply = () => {
+      const grid = gridRef.current;
+      if (!grid) return;
+      const { scale, offsetX, offsetY } = useViewStore.getState().transform;
+      const minor = `${20 * scale}px ${20 * scale}px`;
+      const major = `${100 * scale}px ${100 * scale}px`;
+      const position = `${offsetX}px ${offsetY}px`;
+      grid.style.backgroundSize = `${minor}, ${minor}, ${major}, ${major}`;
+      grid.style.backgroundPosition = `${position}, ${position}, ${position}, ${position}`;
+    };
+    apply();
+    return useViewStore.subscribe(apply);
+  }, []);
 
   return (
-    <div className={`${styles.wrapper} ${cursorClass}`} ref={containerRef}>
-      <div
-        className={styles.grid}
-        style={{
-          backgroundSize,
-          backgroundPosition,
-        }}
-      />
+    <div className={`${styles.wrapper} ${cursorClasses[activeTool] ?? "cursor-shape"}`} ref={containerRef}>
+      <div className={styles.grid} ref={gridRef} />
+      {has3d && (
+        <Suspense fallback={null}>
+          <Canvas3D />
+        </Suspense>
+      )}
+      <canvas ref={sceneRef} className={styles.scene} />
       <canvas
-        ref={canvasRef}
+        ref={inputRef}
+        data-input
         className={styles.canvas}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerLeave={(event) => handlePointerUp(event)}
-        onWheel={handleWheel}
+        onPointerCancel={handlePointerUp}
       />
-      <Canvas3D transform={transform} />
-      {(() => {
-        const activeText =
-          textPrimitives.find((primitive) => primitive.id === selectedTextId) ||
-          (draftPrimitive?.type === "text" ? draftPrimitive : null);
-        if (!activeText) return null;
-        return (
-          <TextEditor
-            key={activeText.id}
-            primitive={activeText}
-            isSelected={true}
-            transform={transform}
-            onChange={onUpdatePrimitive}
-            onCommit={(id) => {
-              setSelectedTextId(null);
-              setDraftPrimitive(null);
-              onUpdatePrimitive(id, {});
-            }}
-          />
-        );
-      })()}
+      {activeText && (
+        <TextEditor key={activeText.id} primitive={activeText} onChange={changeText} onCommit={commitText} />
+      )}
       {selectedPrimitive && activeTool === "select" && (
-        <SelectionOverlay primitive={selectedPrimitive} transform={transform} onUpdate={onUpdatePrimitive} />
+        <SelectionOverlay primitive={selectedPrimitive} onUpdate={updateTransient} onCommit={commit} />
       )}
       <div className={styles.madeBy}>Made by VIGHNESH SHUKLA with 💚</div>
     </div>

@@ -1,12 +1,13 @@
 import type { Primitive } from "shared/primitives";
+import { getBounds } from "../../lib/geometry";
+import { useViewStore, type Transform } from "../../stores/viewStore";
 import styles from "./SelectionOverlay.module.css";
-
-type Transform = { scale: number; offsetX: number; offsetY: number };
 
 type SelectionOverlayProps = {
   primitive: Primitive;
-  transform: Transform;
+  /** A step of a resize or rotation. `onCommit` ends the gesture. */
   onUpdate: (id: string, changes: Partial<Primitive>) => void;
+  onCommit: (id: string) => void;
 };
 
 const toScreen = (x: number, y: number, transform: Transform) => ({
@@ -19,7 +20,8 @@ const toCanvas = (clientX: number, clientY: number, transform: Transform) => ({
   y: (clientY - transform.offsetY) / transform.scale,
 });
 
-export const SelectionOverlay = ({ primitive, transform, onUpdate }: SelectionOverlayProps) => {
+export const SelectionOverlay = ({ primitive, onUpdate, onCommit }: SelectionOverlayProps) => {
+  const transform = useViewStore((state) => state.transform);
   const minSize = 12;
   const rotationHandleOffset = 28;
 
@@ -169,6 +171,7 @@ export const SelectionOverlay = ({ primitive, transform, onUpdate }: SelectionOv
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      onCommit(primitive.id);
     };
 
     window.addEventListener("pointermove", onMove);
@@ -191,7 +194,7 @@ export const SelectionOverlay = ({ primitive, transform, onUpdate }: SelectionOv
         const snap = Math.PI / 12;
         nextRotation = Math.round(nextRotation / snap) * snap;
       }
-      if (primitive.type === "rect" || primitive.type === "ellipse" || primitive.type === "text") {
+      if (primitive.type === "rect" || primitive.type === "ellipse" || primitive.type === "text" || primitive.type === "image") {
         onUpdate(primitive.id, { rotation: nextRotation });
       }
     };
@@ -199,6 +202,7 @@ export const SelectionOverlay = ({ primitive, transform, onUpdate }: SelectionOv
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      onCommit(primitive.id);
     };
 
     window.addEventListener("pointermove", onMove);
@@ -361,6 +365,7 @@ export const SelectionOverlay = ({ primitive, transform, onUpdate }: SelectionOv
       const onUp = () => {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
+        onCommit(primitive.id);
       };
 
       window.addEventListener("pointermove", onMove);
@@ -391,5 +396,20 @@ export const SelectionOverlay = ({ primitive, transform, onUpdate }: SelectionOv
     );
   }
 
-  return null;
+  // Strokes move as a whole, so they get an outline and no handles.
+  const bounds = getBounds(primitive);
+  const topLeft = toScreen(bounds.minX, bounds.minY, transform);
+  return (
+    <div className={styles.overlay}>
+      <div
+        className={styles.outline}
+        style={{
+          left: topLeft.x,
+          top: topLeft.y,
+          width: (bounds.maxX - bounds.minX) * transform.scale,
+          height: (bounds.maxY - bounds.minY) * transform.scale,
+        }}
+      />
+    </div>
+  );
 };

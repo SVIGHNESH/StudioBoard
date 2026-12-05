@@ -2,7 +2,7 @@ import { useBoardStore } from "../../stores/boardStore";
 import styles from "./UserPresence.module.css";
 
 export const UserPresence = () => {
-  const { users } = useBoardStore();
+  const users = useBoardStore((state) => state.users);
 
   return (
     <div className={styles.panel}>

@@ -19,6 +19,9 @@ export type StrokePrimitive = {
   id: string;
   type: "pen" | "eraser";
   points: Point[];
+  /** Offset applied to every point, so moving a stroke never rewrites its points. */
+  x?: number;
+  y?: number;
   color: string;
   width: number;
   createdBy: string;

@@ -16,13 +16,24 @@
   z-index: 0;
 }
 
+.scene,
 .canvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  cursor: var(--cursor, crosshair);
   display: block;
-  position: relative;
   z-index: 4;
+}
+
+/* Committed drawings. Never repainted while a stroke is in progress. */
+.scene {
+  pointer-events: none;
+}
+
+/* Strokes in progress, and the surface that takes pointer input. */
+.canvas {
+  cursor: var(--cursor, crosshair);
   touch-action: none;
 }
 

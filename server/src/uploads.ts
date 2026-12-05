@@ -28,7 +28,8 @@ uploads.get("/:filename", (req, res) => {
     return;
   }
   res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
-  res.sendFile(req.params.filename, { root: directory });
+  // Files are stored under generated names and never rewritten, so browsers may keep them.
+  res.sendFile(req.params.filename, { root: directory, maxAge: "1y", immutable: true });
 });
 
 uploads.post("/", rateLimit({ windowMs: 60_000, limit: 20 }), receive, async (req, res) => {

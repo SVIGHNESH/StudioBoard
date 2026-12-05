@@ -10,8 +10,11 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  transform: translate(-50%, -50%);
-  transition: transform 0.08s ease-out;
+  top: 0;
+  left: 0;
+  /* Hidden until the first position arrives. Moved by script, once per frame. */
+  visibility: hidden;
+  will-change: transform;
 }
 
 .arrow {

@@ -6,11 +6,11 @@ import { NameEditor } from "../NameEditor/NameEditor";
 import { useSocket } from "../../hooks/useSocket";
 import { useExport } from "../../hooks/useExport";
 import { useBoardStore } from "../../stores/boardStore";
-import { useRemoteCursors } from "../../hooks/useRemoteCursors";
 import { RemoteCursors } from "../RemoteCursors/RemoteCursors";
 import { toolKeyMap } from "../../lib/keyboard";
 import { useToolStore } from "../../stores/toolStore";
 import { useUserStore } from "../../stores/userStore";
+import { useViewStore } from "../../stores/viewStore";
 import { uploadImage } from "../../lib/imageUpload";
 import type { Primitive } from "shared/primitives";
 import { createId } from "../../lib/uuid";
@@ -22,28 +22,17 @@ type BoardProps = {
   boardId: string;
 };
 
-export const Board = ({ boardId }: BoardProps) => {
-  const {
-    socket,
-    socketError,
-    emitUndo,
-    emitRedo,
-    emitRename,
-    emitUserUpdate,
-    emitPrimitive,
-    emitPrimitiveUpdate,
-    emitPrimitiveDelete,
-    emitCursorMove,
-  } = useSocket(boardId);
-  const cursors = useRemoteCursors(socket);
-  const exportCanvas = useExport();
-  const { primitives } = useBoardStore();
-  const { setActiveTool } = useToolStore();
-  const [exportOpen, setExportOpen] = useState(false);
-  const [transform, setTransform] = useState({ scale: 1, offsetX: 0, offsetY: 0 });
-  const [uploadError, setUploadError] = useState<string | null>(null);
+const serverUrl = import.meta.env.VITE_SERVER_URL || "http://localhost:3001";
 
-  const serverUrl = import.meta.env.VITE_SERVER_URL || "http://localhost:3001";
+const isTyping = (target: EventTarget | null) =>
+  target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+
+export const Board = ({ boardId }: BoardProps) => {
+  const { sync, socketError } = useSocket(boardId);
+  const exportCanvas = useExport();
+  const setActiveTool = useToolStore((state) => state.setActiveTool);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   const insertImagePrimitive = (payload: { url: string; width: number; height: number; x: number; y: number }) => {
     const maxWidth = 800;
@@ -59,7 +48,7 @@ export const Board = ({ boardId }: BoardProps) => {
       rotation: 0,
       createdBy: useUserStore.getState().sessionId,
     };
-    emitPrimitive(primitive);
+    sync.create(primitive);
   };
 
   const handleUploadImage = async (file: File, dropPoint?: { x: number; y: number }) => {
@@ -74,29 +63,24 @@ export const Board = ({ boardId }: BoardProps) => {
     }
   };
 
-  const toCanvasPoint = (clientX: number, clientY: number) => {
-    return {
-      x: (clientX - transform.offsetX) / transform.scale,
-      y: (clientY - transform.offsetY) / transform.scale,
-    };
-  };
-
   const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     const file = Array.from(event.dataTransfer.files).find((item) => item.type.startsWith("image/"));
     if (!file) return;
-    const point = toCanvasPoint(event.clientX, event.clientY);
-    handleUploadImage(file, point);
+    const { scale, offsetX, offsetY } = useViewStore.getState().transform;
+    handleUploadImage(file, { x: (event.clientX - offsetX) / scale, y: (event.clientY - offsetY) / scale });
   };
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
+      // Shortcuts would otherwise fire while someone types into a text box or their name.
+      if (isTyping(event.target)) return;
       const key = event.key.toLowerCase();
       if ((event.metaKey || event.ctrlKey) && key === "z") {
         if (event.shiftKey) {
-          emitRedo();
+          sync.redo();
         } else {
-          emitUndo();
+          sync.undo();
         }
         event.preventDefault();
         return;
@@ -108,14 +92,14 @@ export const Board = ({ boardId }: BoardProps) => {
         return;
       }
 
-      if (toolKeyMap[key]) {
+      if (toolKeyMap[key] && !event.metaKey && !event.ctrlKey && !event.altKey) {
         setActiveTool(toolKeyMap[key]);
       }
     };
 
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [emitRedo, emitUndo, setActiveTool]);
+  }, [sync, setActiveTool]);
 
   return (
     <div
@@ -125,22 +109,23 @@ export const Board = ({ boardId }: BoardProps) => {
     >
       <div className={styles.grain} />
       <Canvas
-        onCreatePrimitive={emitPrimitive}
-        onUpdatePrimitive={(id, changes) => emitPrimitiveUpdate({ id, changes })}
-        onDeletePrimitive={(id) => emitPrimitiveDelete({ id })}
-        onCursorMove={(x, y) => emitCursorMove({ x, y })}
-        onTransformChange={setTransform}
+        onCreatePrimitive={sync.create}
+        onUpdatePrimitive={sync.update}
+        onDeletePrimitive={sync.remove}
+        onCursorMove={sync.cursor}
+        onDraft={sync.showDraft}
+        onDraftEnd={sync.endDraft}
       />
-      <RemoteCursors cursors={cursors} transform={transform} />
+      <RemoteCursors onCursor={sync.onCursor} />
       <NameEditor
-        onRename={(name) => emitRename({ name })}
-        onColorChange={(color) => emitUserUpdate({ color })}
+        onRename={sync.rename}
+        onColorChange={(color) => sync.updateUser({ color })}
       />
       <UserPresence />
       <ToolHints />
       <Toolbar
-        onUndo={emitUndo}
-        onRedo={emitRedo}
+        onUndo={sync.undo}
+        onRedo={sync.redo}
         onExport={() => setExportOpen(true)}
         onUploadImage={(file) => handleUploadImage(file)}
       />
@@ -149,7 +134,7 @@ export const Board = ({ boardId }: BoardProps) => {
         isOpen={exportOpen}
         onClose={() => setExportOpen(false)}
         onConfirm={(withGrid) => {
-          exportCanvas(primitives, withGrid);
+          exportCanvas(useBoardStore.getState().primitives, withGrid);
           setExportOpen(false);
         }}
       />

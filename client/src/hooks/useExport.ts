@@ -1,70 +1,29 @@
 import { useCallback } from "react";
 import type { Primitive } from "shared/primitives";
+import { getBounds } from "../lib/geometry";
 import { renderScene } from "../lib/render";
 
-const getBounds = (primitives: Primitive[]) => {
+const boardBounds = (primitives: Primitive[]) => {
   if (primitives.length === 0) {
     return { minX: 0, minY: 0, maxX: 1000, maxY: 700 };
   }
-
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-
-  primitives.forEach((primitive) => {
-    switch (primitive.type) {
-      case "pen":
-      case "eraser":
-        primitive.points.forEach((point) => {
-          minX = Math.min(minX, point.x);
-          minY = Math.min(minY, point.y);
-          maxX = Math.max(maxX, point.x);
-          maxY = Math.max(maxY, point.y);
-        });
-        break;
-      case "line":
-      case "arrow":
-        minX = Math.min(minX, primitive.start.x, primitive.end.x);
-        minY = Math.min(minY, primitive.start.y, primitive.end.y);
-        maxX = Math.max(maxX, primitive.start.x, primitive.end.x);
-        maxY = Math.max(maxY, primitive.start.y, primitive.end.y);
-        break;
-      case "rect":
-        minX = Math.min(minX, primitive.x);
-        minY = Math.min(minY, primitive.y);
-        maxX = Math.max(maxX, primitive.x + primitive.width);
-        maxY = Math.max(maxY, primitive.y + primitive.height);
-        break;
-      case "ellipse":
-        minX = Math.min(minX, primitive.cx - primitive.rx);
-        minY = Math.min(minY, primitive.cy - primitive.ry);
-        maxX = Math.max(maxX, primitive.cx + primitive.rx);
-        maxY = Math.max(maxY, primitive.cy + primitive.ry);
-        break;
-      case "text":
-        minX = Math.min(minX, primitive.x);
-        minY = Math.min(minY, primitive.y);
-        maxX = Math.max(maxX, primitive.x + primitive.width);
-        maxY = Math.max(maxY, primitive.y + primitive.height);
-        break;
-      case "shape3d":
-        minX = Math.min(minX, primitive.position.x - primitive.size.x / 2);
-        minY = Math.min(minY, primitive.position.y - primitive.size.y / 2);
-        maxX = Math.max(maxX, primitive.position.x + primitive.size.x / 2);
-        maxY = Math.max(maxY, primitive.position.y + primitive.size.y / 2);
-        break;
-      default:
-        break;
-    }
-  });
-
+  for (const primitive of primitives) {
+    const bounds = getBounds(primitive);
+    minX = Math.min(minX, bounds.minX);
+    minY = Math.min(minY, bounds.minY);
+    maxX = Math.max(maxX, bounds.maxX);
+    maxY = Math.max(maxY, bounds.maxY);
+  }
   return { minX, minY, maxX, maxY };
 };
 
 export const useExport = () => {
   return useCallback((primitives: Primitive[], withGrid: boolean) => {
-    const bounds = getBounds(primitives);
+    const bounds = boardBounds(primitives);
     const padding = 40;
     const width = Math.max(1, bounds.maxX - bounds.minX + padding * 2);
     const height = Math.max(1, bounds.maxY - bounds.minY + padding * 2);
