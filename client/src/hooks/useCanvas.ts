@@ -2,11 +2,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { Primitive, TextPrimitive } from "shared/primitives";
 import { detectShape3d } from "../lib/detectShape3d";
 import { roundPoint, simplifyPoints } from "../lib/geometry";
+import { isTyping } from "../lib/keyboard";
 import { hitTestTopmost } from "../lib/hitTest";
 import { SceneRenderer } from "../lib/sceneRenderer";
 import { createId } from "../lib/uuid";
 import { useBoardStore } from "../stores/boardStore";
 import { useToolStore } from "../stores/toolStore";
+import { useUIStore } from "../stores/uiStore";
 import { useUserStore } from "../stores/userStore";
 import { clampScale, useViewStore, zoomAt } from "../stores/viewStore";
 
@@ -34,6 +36,14 @@ const MIN_POINT_SPACING = 1.2;
 const SIMPLIFY_TOLERANCE = 0.35;
 // A stroke this long is committed and continued as a new one, well inside the server's limit.
 const MAX_DRAFT_POINTS = 4000;
+
+export const TEXT_FONT = '"Geist", system-ui, sans-serif';
+
+// The chrome steps back while someone draws. Set on the body directly so no component re-renders.
+const setDrawing = (drawing: boolean) => {
+  if (drawing) document.body.dataset.drawing = "true";
+  else delete document.body.dataset.drawing;
+};
 
 const isDegenerate = (primitive: Primitive) => {
   if (primitive.type === "rect") return primitive.width < 1 && primitive.height < 1;
@@ -93,6 +103,8 @@ export const useCanvas = ({
   // New text stays local until it has content, so an abandoned box never reaches the board or its undo history.
   const draftTextsRef = useRef(new Map<string, TextPrimitive>());
   const [draftText, setDraftText] = useState<TextPrimitive | null>(null);
+  // Held Space turns any drag into a pan.
+  const spaceRef = useRef(false);
 
   useEffect(() => {
     cursorRef.current.send = onCursorMove;
@@ -117,13 +129,23 @@ export const useCanvas = ({
     measure();
 
     // React registers wheel listeners as passive, which cannot stop the page from zooming on a pinch.
+    // Scrolling pans; with Ctrl or Cmd held it zooms. A trackpad pinch arrives as a Ctrl scroll.
     const handleWheel = (event: WheelEvent) => {
       event.preventDefault();
       const { transform, setTransform } = useViewStore.getState();
-      const delta = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 40 : event.deltaY;
-      const factor = Math.exp(-delta * (event.ctrlKey ? 0.01 : 0.0012));
-      const { left, top } = originRef.current;
-      setTransform(zoomAt(transform, transform.scale * factor, event.clientX - left, event.clientY - top));
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 40 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? 800 : 1;
+      if (event.ctrlKey || event.metaKey) {
+        // A trackpad pinch sends small steps; a mouse notch sends ~100. Cap it so one notch is about 1.35x.
+        const delta = Math.max(-30, Math.min(30, event.deltaY * unit));
+        const factor = Math.exp(-delta * 0.01);
+        const { left, top } = originRef.current;
+        setTransform(zoomAt(transform, transform.scale * factor, event.clientX - left, event.clientY - top));
+        return;
+      }
+      // A mouse wheel with Shift scrolls sideways.
+      const dx = (event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX) * unit;
+      const dy = (event.shiftKey && !event.deltaX ? 0 : event.deltaY) * unit;
+      setTransform({ scale: transform.scale, offsetX: transform.offsetX - dx, offsetY: transform.offsetY - dy });
     };
     input.addEventListener("wheel", handleWheel, { passive: false });
 
@@ -142,6 +164,59 @@ export const useCanvas = ({
   useLayoutEffect(() => {
     rendererRef.current?.setHiddenId(selectedTextId);
   }, [selectedTextId]);
+
+  // Keys that act on the board itself: Space to pan, Delete to remove the selection, Escape to let go of it.
+  useEffect(() => {
+    const input = inputRef.current;
+    const blocked = (event: KeyboardEvent) =>
+      isTyping(event.target) || useUIStore.getState().overlay !== null || event.metaKey || event.ctrlKey || event.altKey;
+    const releaseSpace = () => {
+      if (!spaceRef.current) return;
+      spaceRef.current = false;
+      if (input && gestureRef.current?.kind !== "pan") input.style.cursor = "";
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (blocked(event)) return;
+      if (event.key === " ") {
+        // Space still presses a control reached by keyboard.
+        const target = event.target;
+        if (target instanceof Element && target.matches("button, summary, a, [role='button']") && target.matches(":focus-visible")) return;
+        event.preventDefault();
+        if (event.repeat || spaceRef.current) return;
+        spaceRef.current = true;
+        if (input && !gestureRef.current) input.style.cursor = "grab";
+        return;
+      }
+      if (event.key === "Delete" || event.key === "Backspace") {
+        if (!selectedId || gestureRef.current) return;
+        event.preventDefault();
+        onDeletePrimitive(selectedId);
+        setSelectedId(null);
+        setSelectedTextId(null);
+      } else if (event.key === "Escape" && selectedId && !gestureRef.current) {
+        setSelectedId(null);
+      }
+    };
+    const handleKeyUp = (event: KeyboardEvent) => {
+      if (event.key === " ") releaseSpace();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keyup", handleKeyUp);
+    window.addEventListener("blur", releaseSpace);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keyup", handleKeyUp);
+      window.removeEventListener("blur", releaseSpace);
+    };
+  }, [selectedId, onDeletePrimitive]);
+
+  // A selection that someone else removed, or that undo took away, lets go.
+  useEffect(() => {
+    if (!selectedId) return;
+    return useBoardStore.subscribe((state) => {
+      if (!state.primitives.some((primitive) => primitive.id === selectedId)) setSelectedId(null);
+    });
+  }, [selectedId]);
 
   const toBoard = (clientX: number, clientY: number) => {
     const { scale, offsetX, offsetY } = useViewStore.getState().transform;
@@ -164,6 +239,7 @@ export const useCanvas = ({
 
   const startDraft = (draft: Primitive, originX: number, originY: number) => {
     gestureRef.current = { kind: "draw", draft, originX, originY };
+    setDrawing(true);
     rendererRef.current?.setDraft(draft);
     onDraft(draft);
   };
@@ -172,6 +248,7 @@ export const useCanvas = ({
     const gesture = gestureRef.current;
     if (gesture?.kind !== "draw") return;
     gestureRef.current = null;
+    setDrawing(false);
     rendererRef.current?.setDraft(null);
     onDraftEnd(gesture.draft.id, false);
   }, [onDraftEnd]);
@@ -268,8 +345,11 @@ export const useCanvas = ({
   const endGesture = (canvas: HTMLCanvasElement) => {
     const gesture = gestureRef.current;
     gestureRef.current = null;
+    setDrawing(false);
     if (!gesture) return;
-    if (gesture.kind === "drag") {
+    if (gesture.kind === "pan") {
+      canvas.style.cursor = spaceRef.current ? "grab" : "";
+    } else if (gesture.kind === "drag") {
       canvas.style.cursor = "";
       if (gesture.moved) onUpdatePrimitive(gesture.base.id, {}, false);
     } else if (gesture.kind === "draw") {
@@ -284,7 +364,7 @@ export const useCanvas = ({
     const { sessionId } = useUserStore.getState();
     const point = toBoard(event.clientX, event.clientY);
 
-    if (activeTool === "text") {
+    if (activeTool === "text" && !spaceRef.current) {
       // Keep focus where it is. The event still reaches an open text editor, which commits itself.
       event.preventDefault();
       const primitive: TextPrimitive = {
@@ -296,7 +376,7 @@ export const useCanvas = ({
         height: 40,
         text: "",
         fontSize: 18,
-        fontFamily: "IBM Plex Sans",
+        fontFamily: TEXT_FONT,
         color: strokeColor,
         align: "left",
         rotation: 0,
@@ -333,8 +413,9 @@ export const useCanvas = ({
         return;
       }
     }
-    if (event.button === 1 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) {
+    if (spaceRef.current || event.button === 1 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) {
       gestureRef.current = { kind: "pan", x: event.clientX, y: event.clientY };
+      event.currentTarget.style.cursor = "grabbing";
       return;
     }
 
@@ -356,6 +437,7 @@ export const useCanvas = ({
 
     if (activeTool === "eraser") {
       gestureRef.current = { kind: "erase" };
+      setDrawing(true);
       eraseAt(point.x, point.y);
       return;
     }

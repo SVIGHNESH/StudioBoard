@@ -18,6 +18,7 @@ const SMOOTHING_MS = 45;
 
 export const RemoteCursors = ({ onCursor }: RemoteCursorsProps) => {
   const users = useBoardStore((state) => state.users);
+  const selfId = useBoardStore((state) => state.selfId);
   const elements = useRef(new Map<string, HTMLDivElement>());
 
   useEffect(() => {
@@ -79,19 +80,20 @@ export const RemoteCursors = ({ onCursor }: RemoteCursorsProps) => {
 
   return (
     <div className={styles.layer}>
-      {users.map((user) => (
+      {users.filter((user) => user.sessionId !== selfId).map((user) => (
         <div
           key={user.sessionId}
           className={styles.cursor}
+          style={{ "--c": user.color } as React.CSSProperties}
           ref={(element) => {
             if (element) elements.current.set(user.sessionId, element);
             else elements.current.delete(user.sessionId);
           }}
         >
-          <span className={styles.arrow} style={{ color: user.color }}>▲</span>
-          <span className={styles.label} style={{ backgroundColor: user.color }}>
-            {user.name}
-          </span>
+          <svg className={styles.arrow} viewBox="0 0 18 18" aria-hidden="true">
+            <path d="M2 2l5.6 13.6 2.1-5.7 5.7-2.1z" />
+          </svg>
+          <span className={styles.label}>{user.name}</span>
         </div>
       ))}
     </div>

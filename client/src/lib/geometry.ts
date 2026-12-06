@@ -92,6 +92,23 @@ export const getBounds = (primitive: Primitive): Bounds => {
   return bounds;
 };
 
+/** The box around every primitive, or null for an empty board. */
+export const boardBounds = (primitives: Primitive[]): Bounds | null => {
+  if (primitives.length === 0) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const primitive of primitives) {
+    const bounds = getBounds(primitive);
+    minX = Math.min(minX, bounds.minX);
+    minY = Math.min(minY, bounds.minY);
+    maxX = Math.max(maxX, bounds.maxX);
+    maxY = Math.max(maxY, bounds.maxY);
+  }
+  return { minX, minY, maxX, maxY };
+};
+
 export const intersects = (a: Bounds, b: Bounds) =>
   a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
 

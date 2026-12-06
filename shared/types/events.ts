@@ -9,6 +9,13 @@ export type JoinPayload = {
 export type BoardSyncPayload = {
   primitives: Primitive[];
   users: UserPresence[];
+  /** The board's shared name. Empty until someone names it. */
+  title: string;
+};
+
+/** Client to server, and relayed to everyone else on the board. */
+export type BoardTitlePayload = {
+  title: string;
 };
 
 /** Client to server. `transient` marks a step inside a gesture; the closing update leaves it out. */

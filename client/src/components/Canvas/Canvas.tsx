@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef } from 
 import { useCanvas } from "../../hooks/useCanvas";
 import { useBoardStore } from "../../stores/boardStore";
 import { useToolStore } from "../../stores/toolStore";
+import { useUIStore } from "../../stores/uiStore";
 import { useViewStore } from "../../stores/viewStore";
 import type { Primitive, TextPrimitive } from "shared/primitives";
 import { TextEditor } from "../TextEditor/TextEditor";
@@ -20,6 +21,9 @@ type CanvasProps = {
   onDraftEnd: (id: string, committed: boolean) => void;
 };
 
+/** Board units between grid dots at 100%. A major dot marks every fifth. */
+const GRID_STEP = 20;
+
 const cursorClasses: Record<string, string> = {
   pen: "cursor-pen",
   eraser: "cursor-eraser",
@@ -36,6 +40,7 @@ export const Canvas = ({
   onDraftEnd,
 }: CanvasProps) => {
   const activeTool = useToolStore((state) => state.activeTool);
+  const grid = useUIStore((state) => state.grid);
   const gridRef = useRef<HTMLDivElement | null>(null);
 
   const {
@@ -100,17 +105,20 @@ export const Canvas = ({
     return () => window.removeEventListener("keydown", handler);
   }, [cancelDraft]);
 
-  // The grid follows the viewport without a React render.
+  // The dots follow the viewport without a React render. Zoomed far out, the spacing
+  // grows fivefold at a time so the dots never crowd into a grey wash.
   useLayoutEffect(() => {
     const apply = () => {
-      const grid = gridRef.current;
-      if (!grid) return;
+      const element = gridRef.current;
+      if (!element) return;
       const { scale, offsetX, offsetY } = useViewStore.getState().transform;
-      const minor = `${20 * scale}px ${20 * scale}px`;
-      const major = `${100 * scale}px ${100 * scale}px`;
-      const position = `${offsetX}px ${offsetY}px`;
-      grid.style.backgroundSize = `${minor}, ${minor}, ${major}, ${major}`;
-      grid.style.backgroundPosition = `${position}, ${position}, ${position}, ${position}`;
+      let step = GRID_STEP;
+      while (step * scale < 12) step *= 5;
+      const minor = step * scale;
+      const major = minor * 5;
+      // Each tile has its dot in the middle, so shift by half a tile to put the dot on the grid point.
+      element.style.backgroundSize = `${major}px ${major}px, ${minor}px ${minor}px`;
+      element.style.backgroundPosition = `${offsetX - major / 2}px ${offsetY - major / 2}px, ${offsetX - minor / 2}px ${offsetY - minor / 2}px`;
     };
     apply();
     return useViewStore.subscribe(apply);
@@ -118,7 +126,7 @@ export const Canvas = ({
 
   return (
     <div className={`${styles.wrapper} ${cursorClasses[activeTool] ?? "cursor-shape"}`} ref={containerRef}>
-      <div className={styles.grid} ref={gridRef} />
+      <div className={styles.grid} ref={gridRef} hidden={!grid} />
       {has3d && (
         <Suspense fallback={null}>
           <Canvas3D />
@@ -140,7 +148,6 @@ export const Canvas = ({
       {selectedPrimitive && activeTool === "select" && (
         <SelectionOverlay primitive={selectedPrimitive} onUpdate={updateTransient} onCommit={commit} />
       )}
-      <div className={styles.madeBy}>Made by VIGHNESH SHUKLA with 💚</div>
     </div>
   );
 };

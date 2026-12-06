@@ -17,21 +17,24 @@
   padding: 4px 6px;
   line-height: 1.4;
   color: inherit;
+  /* The canvas breaks lines only at newlines, so the editor must too. The box widens to fit instead. */
+  white-space: pre;
+  overflow: hidden;
 }
 
 .selection {
   position: absolute;
   inset: 0;
-  border: 1.5px dashed rgba(232, 93, 61, 0.7);
+  border: 1.5px solid var(--accent);
   pointer-events: none;
 }
 
 .handle {
   position: absolute;
-  width: 10px;
-  height: 10px;
-  background: #ffffff;
-  border: 1px solid rgba(232, 93, 61, 0.8);
+  width: 9px;
+  height: 9px;
+  background: var(--surface);
+  border: 1.5px solid var(--accent);
   border-radius: 2px;
   z-index: 2;
 }
