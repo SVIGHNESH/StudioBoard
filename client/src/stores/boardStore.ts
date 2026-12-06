@@ -8,11 +8,25 @@ export type RemoteDraft = { primitive: Primitive; sessionId: string };
 
 const MAX_STROKE_POINTS = 8192;
 
+/**
+ * Whether the board matches the server.
+ * `connecting` before the first sync, `saving` while edits wait for the server, `offline` while it can't be reached.
+ */
+export type SyncStatus = "connecting" | "saving" | "saved" | "offline";
+
 type BoardState = {
   primitives: Primitive[];
   users: UserPresence[];
   remoteDrafts: Record<string, RemoteDraft>;
-  setBoard: (primitives: Primitive[], users: UserPresence[]) => void;
+  title: string;
+  /** This tab's id on the server, which names it in `users`. Null until joined. */
+  selfId: string | null;
+  status: SyncStatus;
+  /** True once the board has arrived from the server at least once. */
+  loaded: boolean;
+  setBoard: (primitives: Primitive[], users: UserPresence[], title: string, selfId: string | null) => void;
+  setTitle: (title: string) => void;
+  setStatus: (status: SyncStatus) => void;
   addPrimitive: (primitive: Primitive) => void;
   updatePrimitive: (id: string, changes: Partial<Primitive>) => void;
   replacePrimitive: (primitive: Primitive) => void;
@@ -33,7 +47,13 @@ export const useBoardStore = create<BoardState>((set) => ({
   primitives: [],
   users: [],
   remoteDrafts: {},
-  setBoard: (primitives, users) => set({ primitives, users, remoteDrafts: {} }),
+  title: "",
+  selfId: null,
+  status: "connecting",
+  loaded: false,
+  setBoard: (primitives, users, title, selfId) => set({ primitives, users, title, selfId, remoteDrafts: {}, loaded: true }),
+  setTitle: (title) => set({ title }),
+  setStatus: (status) => set((state) => (state.status === status ? state : { status })),
   addPrimitive: (primitive) =>
     set((state) => {
       // The finished primitive takes over from the draft that announced it.

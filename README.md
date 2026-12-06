@@ -56,6 +56,7 @@ Studio Board was built to explore what it takes to make real-time collaboration 
 ## Functionality
 
 - Real-time multi-user drawing with live cursors and presence.
+- A shared board name that everyone on the board can edit.
 - Tools: select, pen, line, rect, ellipse, arrow, text.
 - Global undo/redo across all users.
 - Image upload (button or drag/drop) with resize/rotate/select support.
@@ -66,14 +67,20 @@ Studio Board was built to explore what it takes to make real-time collaboration 
 1. Start the app with `npm run dev` and open `http://localhost:5173` in your browser.
 2. Share the generated board URL with collaborators.
    Anyone with that URL can edit the board and use its shared undo history.
-3. Pick a tool from the toolbar:
-   - **Select** — click to select, drag to move, use handles to resize/rotate.
-   - **Pen** — freehand draw.
-   - **Line / Arrow / Rect / Ellipse** — click and drag to create.
-   - **Text** — click to place a text box and type.
-4. Add images via the upload button or by drag-and-dropping a file onto the canvas. Images are downscaled client-side to stay under 1MB.
-5. Use **Undo/Redo** (or `Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z`) — history is global, so undo affects the latest action across all users.
-6. Export the board to PNG from the toolbar; toggle the grid before exporting if you want it baked into the image.
+3. Pick a tool from the island at the bottom of the screen, or press its key:
+   - **Select** (`V`) - click to select, drag to move, use handles to resize/rotate, `Del` to remove.
+   - **Pen** (`P`) - freehand draw.
+   - **Line / Arrow / Rectangle / Ellipse** (`L` / `A` / `R` / `O`) - click and drag to create.
+   - **Text** (`T`) - click to place a text box and type.
+   - The ink button sets colour (`1`-`8`) and stroke width (`[` / `]`).
+4. Everything else is in the command palette (`Ctrl/Cmd+K` or `/`), and `?` lists every shortcut.
+5. Add images from the palette ("Add image") or by drag-and-dropping a file onto the canvas.
+   Images are downscaled client-side to stay under 1MB.
+6. Use **Undo/Redo** (or `Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z`).
+   History is global, so undo affects the latest action across all users.
+7. Scroll or hold `Space` and drag to pan, and `Ctrl/Cmd+Scroll` or pinch to zoom.
+   `F` fits the board to the screen and `0` returns to 100%.
+8. Export the board to PNG with `Ctrl/Cmd+S`, or pick "Export PNG with grid" in the palette.
 
 ## Contributing
 

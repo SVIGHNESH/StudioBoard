@@ -2,6 +2,7 @@ import { io, type Socket } from "socket.io-client";
 import type {
   AckResult,
   BoardSyncPayload,
+  BoardTitlePayload,
   DraftEvent,
   PrimitiveDeletePayload,
   PrimitiveUpdatedPayload,
@@ -9,7 +10,7 @@ import type {
 } from "shared/events";
 import type { Primitive } from "shared/primitives";
 import type { UserPresence } from "shared/user";
-import { useBoardStore } from "../stores/boardStore";
+import { useBoardStore, type SyncStatus } from "../stores/boardStore";
 import { useUserStore } from "../stores/userStore";
 import { SOCKET_EVENTS } from "./constants";
 
@@ -44,7 +45,8 @@ export class BoardSync {
   private readonly boardId: string;
   private readonly cursorListeners = new Set<CursorListener>();
   private cleanups: (() => void)[] = [];
-  private onStatus: (message: string | null) => void = () => {};
+  private onError: (message: string) => void = () => {};
+  private reachable = true;
   private joined = false;
   private seq = 0;
   /** Sent and waiting for the server's acknowledgement. */
@@ -63,6 +65,8 @@ export class BoardSync {
   private draftSent: { id: string; points: number } | null = null;
   private draftTimer = 0;
   private lastDraft = 0;
+  /** A rename made while offline. */
+  private pendingTitle: string | null = null;
 
   constructor(boardId: string, serverUrl: string) {
     this.boardId = boardId;
@@ -74,9 +78,12 @@ export class BoardSync {
     });
   }
 
-  /** `onStatus` receives a message while the board is out of sync with the server, and null once it is not. */
-  connect(onStatus: (message: string | null) => void) {
-    this.onStatus = onStatus;
+  /**
+   * Joins the board. Whether it is in step with the server is published as
+   * the board store's `status`; `onError` hears refusals worth telling the user about.
+   */
+  connect(onError: (message: string) => void) {
+    this.onError = onError;
     const socket = this.socket;
     const listen = <T,>(event: string, handler: (payload: T) => void) => {
       socket.on(event, handler);
@@ -90,14 +97,17 @@ export class BoardSync {
     listen("disconnect", () => {
       this.joined = false;
       this.draftSent = null;
-      this.onStatus("Connection lost. Your changes are kept and will sync when it is back.");
+      this.reachable = false;
+      this.publishStatus();
       if (!socket.active) socket.connect();
     });
-    listen("connect_error", () =>
-      this.onStatus("Can't reach the board server. Your changes are kept and will sync once it is back.")
-    );
-    listen("board:error", (message: string) => this.onStatus(message));
+    listen("connect_error", () => {
+      this.reachable = false;
+      this.publishStatus();
+    });
+    listen("board:error", (message: string) => this.onError(message));
     listen(SOCKET_EVENTS.BOARD_SYNC, (payload: BoardSyncPayload) => this.handleSync(payload));
+    listen(SOCKET_EVENTS.BOARD_TITLE, (payload: BoardTitlePayload) => board().setTitle(payload.title));
 
     listen(SOCKET_EVENTS.PRIMITIVE_CREATED, (primitive: Primitive) => board().addPrimitive(primitive));
     listen(SOCKET_EVENTS.PRIMITIVE_UPDATED, (payload: PrimitiveUpdatedPayload) => this.handleRemoteUpdate(payload));
@@ -125,7 +135,7 @@ export class BoardSync {
   }
 
   disconnect() {
-    this.onStatus = () => {};
+    this.onError = () => {};
     this.cleanups.forEach((cleanup) => cleanup());
     this.cleanups = [];
     window.clearTimeout(this.flushTimer);
@@ -178,6 +188,7 @@ export class BoardSync {
     if (transient) {
       this.open.add(id);
       this.scheduleFlush();
+      this.publishStatus();
     } else {
       this.open.delete(id);
       this.flush();
@@ -189,6 +200,15 @@ export class BoardSync {
     this.forget(id);
     board().removePrimitive(id);
     this.dispatch({ kind: "delete", id });
+  };
+
+  /** Renames the board for everyone. Kept locally and sent again after a reconnect if the server missed it. */
+  setTitle = (title: string) => {
+    const next = title.trim().slice(0, 80);
+    if (next === board().title) return;
+    board().setTitle(next);
+    this.pendingTitle = next;
+    this.sendTitle();
   };
 
   undo = () => this.history(SOCKET_EVENTS.UNDO);
@@ -243,6 +263,21 @@ export class BoardSync {
     this.draftSent = { id: draft.id, points: isStroke ? draft.points.length : 0 };
   };
 
+  private sendTitle() {
+    if (!this.joined || this.pendingTitle === null) return;
+    this.socket.emit(SOCKET_EVENTS.BOARD_TITLE, { title: this.pendingTitle });
+    this.pendingTitle = null;
+  }
+
+  /** Works out whether every edit has reached the server, and tells the board store. */
+  private publishStatus() {
+    let status: SyncStatus;
+    if (!this.joined) status = this.reachable && !board().loaded ? "connecting" : "offline";
+    else if (this.unacked.size > 0 || this.queued.size > 0 || this.outbox.length > 0) status = "saving";
+    else status = "saved";
+    board().setStatus(status);
+  }
+
   private history(event: string) {
     if (!this.joined) return;
     this.flush();
@@ -269,6 +304,7 @@ export class BoardSync {
   private dispatch(op: Op) {
     if (this.joined) {
       this.send(op);
+      this.publishStatus();
       return;
     }
     const last = this.outbox[this.outbox.length - 1];
@@ -299,6 +335,7 @@ export class BoardSync {
         if (fields.size === 0) this.owned.delete(id);
       }
       if (result && !result.ok) this.adopt(id, result.primitive);
+      this.publishStatus();
     };
     if (op.kind === "create") this.socket.emit(SOCKET_EVENTS.PRIMITIVE_CREATE, op.primitive, done);
     else if (op.kind === "update") {
@@ -338,8 +375,11 @@ export class BoardSync {
     this.owned.clear();
     this.outbox = [];
     this.joined = true;
-    this.onStatus(null);
-    board().setBoard(payload.primitives, payload.users);
+    this.reachable = true;
+    // A rename made while offline wins over the name the server still has.
+    const title = this.pendingTitle ?? payload.title ?? "";
+    board().setBoard(payload.primitives, payload.users, title, this.socket.id ?? null);
+    this.sendTitle();
 
     for (const op of replay) {
       if (op.kind === "create") {
@@ -354,5 +394,6 @@ export class BoardSync {
       }
       this.send(op);
     }
+    this.publishStatus();
   }
 }

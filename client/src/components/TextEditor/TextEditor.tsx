@@ -70,7 +70,11 @@ export const TextEditor = ({ primitive, onChange, onCommit }: TextEditorProps) =
   };
 
   useEffect(() => {
+    // React runs this effect inside the pointerdown that placed the text, so that
+    // same event would reach the listener below and close the editor at once.
+    const openedAt = performance.now();
     const handlePointerDown = (event: PointerEvent) => {
+      if (event.timeStamp <= openedAt) return;
       const target = event.target as Node | null;
       if (!target || wrapperRef.current?.contains(target)) {
         return;

@@ -37,6 +37,7 @@ export const join = z.strictObject({
   boardId: z.uuidv4(),
   user: z.strictObject({ sessionId: z.string().max(128), name, color }),
 });
+export const title = z.strictObject({ title: z.string().trim().max(80) });
 export const cursor = z.strictObject({ x: coordinate, y: coordinate });
 export const rename = z.strictObject({ name });
 export const profile = z.strictObject({ name: name.optional(), color: color.optional() });

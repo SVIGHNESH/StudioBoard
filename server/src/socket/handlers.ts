@@ -22,6 +22,7 @@ class Board {
   users = new Map<string, UserPresence>();
   primitives = new Map<string, Primitive>();
   history = new UndoManager();
+  title = "";
   private bytes = 0;
 
   apply(before: Primitive | undefined, after: Primitive | undefined, record: boolean, gesture?: Gesture) {
@@ -83,7 +84,11 @@ export const registerSocketHandlers = (io: Server) => {
       user = { ...parsed.data.user, sessionId: socket.id };
       board.users.set(socket.id, user);
       socket.join(room);
-      socket.emit(events.BOARD_SYNC, { primitives: [...board.primitives.values()], users: [...board.users.values()] });
+      socket.emit(events.BOARD_SYNC, {
+        primitives: [...board.primitives.values()],
+        users: [...board.users.values()],
+        title: board.title,
+      });
       socket.to(room).emit(events.USER_JOINED, user);
     });
 
@@ -200,6 +205,14 @@ export const registerSocketHandlers = (io: Server) => {
       if (parsed.data.name) user.name = parsed.data.name;
       if (parsed.data.color) user.color = parsed.data.color;
       io.to(room).emit(events.USER_UPDATED, user);
+    });
+
+    // The sender already shows the new name, so only the others hear about it.
+    socket.on(events.BOARD_TITLE, input => {
+      const parsed = validate.title.safeParse(input);
+      if (!board || !parsed.success || parsed.data.title === board.title) return;
+      board.title = parsed.data.title;
+      socket.to(room).emit(events.BOARD_TITLE, { title: board.title });
     });
 
     socket.on(events.UNDO, () => restore(board?.history.undo(), "before"));

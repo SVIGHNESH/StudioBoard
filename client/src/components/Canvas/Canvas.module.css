@@ -3,15 +3,13 @@
   inset: 0;
 }
 
+/* Dots on the paper: a darker, larger one every fifth step over the minor ones. */
 .grid {
   position: absolute;
   inset: 0;
   background-image:
-    linear-gradient(var(--grid-line) 1px, transparent 1px),
-    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px),
-    linear-gradient(var(--grid-line-major) 1px, transparent 1px),
-    linear-gradient(90deg, var(--grid-line-major) 1px, transparent 1px);
-  opacity: 0.6;
+    radial-gradient(circle, var(--grid-dot-major) 1.6px, transparent 2.1px),
+    radial-gradient(circle, var(--grid-dot) 1.1px, transparent 1.6px);
   pointer-events: none;
   z-index: 0;
 }
@@ -35,26 +33,4 @@
 .canvas {
   cursor: var(--cursor, crosshair);
   touch-action: none;
-}
-
-.madeBy {
-  position: fixed;
-  left: 16px;
-  bottom: 16px;
-  z-index: 11;
-  padding: 6px 10px;
-  border-radius: 999px;
-  background: var(--bg-toolbar);
-  color: #f2f2f2;
-  font-size: 12px;
-  letter-spacing: 0.02em;
-  pointer-events: none;
-  text-transform: uppercase;
-}
-
-@media (max-width: 820px) {
-  .madeBy {
-    left: 12px;
-    bottom: 12px;
-  }
 }

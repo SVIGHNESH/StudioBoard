@@ -1,12 +1,13 @@
+// Presence colours: distinct from each other at cursor size, and dark enough to carry white label text.
 export const userColors = [
-  "#E85D3D",
-  "#2D8C8C",
-  "#D9A441",
-  "#7A56A8",
-  "#3178C6",
-  "#C44F6B",
-  "#3F8E6D",
-  "#B86F2E",
+  "#C2255C",
+  "#2B3FF0",
+  "#1F7A45",
+  "#B4540A",
+  "#7A3FE0",
+  "#0E7C86",
+  "#8A6A00",
+  "#111111",
 ];
 
 export const pickUserColor = (seed: string) => {
