@@ -1,20 +1,21 @@
 :root {
-  --bg-canvas: #f7f5f2;
-  --bg-surface: #ffffff;
-  --bg-toolbar: #1a1a1a;
-  --grid-line: #e8e4df;
-  --grid-line-major: #d9d4cd;
-  --text-primary: #1a1a1a;
-  --text-secondary: #6b6560;
-  --text-muted: #9c9590;
-  --accent: #e85d3d;
-  --accent-hover: #d14e30;
-  --accent-muted: rgba(232, 93, 61, 0.15);
-  --stroke-default: #2c2926;
-  --shadow-soft: 0 20px 50px rgba(12, 10, 8, 0.18);
-  --shadow-tight: 0 12px 24px rgba(12, 10, 8, 0.22);
-  --radius-pill: 18px;
-  --radius-panel: 16px;
-  --grid-size: 20px;
-  --grid-size-major: 100px;
+  /* Paper, ink and one accent. Everything else is a shade between the first two. */
+  --bg: #fbfbf9;
+  --ink: #111111;
+  --mute: #6e6e6a;
+  --hair: #e6e6e1;
+  --wash: #f1f1ec;
+  --surface: #ffffff;
+  --accent: #2b3ff0;
+  --danger: #d6361f;
+
+  /* One neutral family for everything. Hierarchy comes from weight, size and tracking. */
+  --sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --lift: 0 0 0 1px var(--hair), 0 24px 60px -24px rgba(17, 17, 17, 0.28);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Board dots: minor every 20 units, major every 100. */
+  --grid-dot: rgba(17, 17, 17, 0.1);
+  --grid-dot-major: rgba(17, 17, 17, 0.22);
 }

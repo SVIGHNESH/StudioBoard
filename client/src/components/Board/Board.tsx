@@ -1,156 +1,198 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
+import type { Primitive } from "shared/primitives";
 import { Canvas } from "../Canvas/Canvas";
-import { Toolbar } from "../Toolbar/Toolbar";
-import { UserPresence } from "../UserPresence/UserPresence";
-import { NameEditor } from "../NameEditor/NameEditor";
+import { BoardChrome } from "../Chrome/BoardChrome";
+import { RemoteCursors } from "../RemoteCursors/RemoteCursors";
 import { useSocket } from "../../hooks/useSocket";
 import { useExport } from "../../hooks/useExport";
-import { useBoardStore } from "../../stores/boardStore";
-import { useRemoteCursors } from "../../hooks/useRemoteCursors";
-import { RemoteCursors } from "../RemoteCursors/RemoteCursors";
-import { toolKeyMap } from "../../lib/keyboard";
-import { useToolStore } from "../../stores/toolStore";
-import { useUserStore } from "../../stores/userStore";
+import type { BoardActions } from "../../lib/actions";
+import { boardBounds } from "../../lib/geometry";
 import { uploadImage } from "../../lib/imageUpload";
-import type { Primitive } from "shared/primitives";
+import { isTyping, toolKeyMap } from "../../lib/keyboard";
+import { INKS, stepWidth } from "../../lib/tools";
 import { createId } from "../../lib/uuid";
+import { useBoardStore } from "../../stores/boardStore";
+import { useToolStore } from "../../stores/toolStore";
+import { useUIStore } from "../../stores/uiStore";
+import { useUserStore } from "../../stores/userStore";
+import { fitTo, resetZoom, useViewStore, viewCenter, zoomBy } from "../../stores/viewStore";
 import styles from "./Board.module.css";
-import { ExportDialog } from "../ExportDialog/ExportDialog";
-import { ToolHints } from "../ToolHints/ToolHints";
 
 type BoardProps = {
   boardId: string;
 };
 
+const serverUrl = import.meta.env.VITE_SERVER_URL || "http://localhost:3001";
+const MAX_IMAGE_WIDTH = 800;
+const ZOOM_STEP = 1.2;
+
+const toast = (message: string, tone?: "info" | "error") => useUIStore.getState().toast(message, tone);
+
 export const Board = ({ boardId }: BoardProps) => {
-  const {
-    socket,
-    socketError,
-    emitUndo,
-    emitRedo,
-    emitRename,
-    emitUserUpdate,
-    emitPrimitive,
-    emitPrimitiveUpdate,
-    emitPrimitiveDelete,
-    emitCursorMove,
-  } = useSocket(boardId);
-  const cursors = useRemoteCursors(socket);
+  const { sync } = useSocket(boardId, (message) => toast(message, "error"));
   const exportCanvas = useExport();
-  const { primitives } = useBoardStore();
-  const { setActiveTool } = useToolStore();
-  const [exportOpen, setExportOpen] = useState(false);
-  const [transform, setTransform] = useState({ scale: 1, offsetX: 0, offsetY: 0 });
-  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
 
-  const serverUrl = import.meta.env.VITE_SERVER_URL || "http://localhost:3001";
-
-  const insertImagePrimitive = (payload: { url: string; width: number; height: number; x: number; y: number }) => {
-    const maxWidth = 800;
-    const scale = payload.width > maxWidth ? maxWidth / payload.width : 1;
-    const primitive: Primitive = {
-      id: createId(),
-      type: "image",
-      x: payload.x,
-      y: payload.y,
-      width: payload.width * scale,
-      height: payload.height * scale,
-      src: payload.url,
-      rotation: 0,
-      createdBy: useUserStore.getState().sessionId,
+  const actions = useMemo(() => {
+    const addImage = async (file: File, dropPoint?: { x: number; y: number }) => {
+      try {
+        const result = await uploadImage(file, serverUrl);
+        const scale = result.width > MAX_IMAGE_WIDTH ? MAX_IMAGE_WIDTH / result.width : 1;
+        const width = result.width * scale;
+        const height = result.height * scale;
+        // Without a drop point the image lands in the middle of what is on screen.
+        const center = viewCenter();
+        const at = dropPoint ?? { x: center.x - width / 2, y: center.y - height / 2 };
+        const primitive: Primitive = {
+          id: createId(),
+          type: "image",
+          x: at.x,
+          y: at.y,
+          width,
+          height,
+          src: result.url,
+          rotation: 0,
+          createdBy: useUserStore.getState().sessionId,
+        };
+        sync.create(primitive);
+        toast("Image added");
+      } catch (error) {
+        toast(error instanceof Error ? error.message : "The image could not be uploaded", "error");
+      }
     };
-    emitPrimitive(primitive);
-  };
 
-  const handleUploadImage = async (file: File, dropPoint?: { x: number; y: number }) => {
-    try {
-      setUploadError(null);
-      const result = await uploadImage(file, serverUrl);
-      const point = dropPoint ?? { x: 120, y: 120 };
-      insertImagePrimitive({ url: result.url, width: result.width, height: result.height, x: point.x, y: point.y });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to upload image";
-      setUploadError(message);
-    }
-  };
-
-  const toCanvasPoint = (clientX: number, clientY: number) => {
     return {
-      x: (clientX - transform.offsetX) / transform.scale,
-      y: (clientY - transform.offsetY) / transform.scale,
+      undo: sync.undo,
+      redo: sync.redo,
+      share: () => {
+        const url = window.location.href;
+        const copied = navigator.clipboard?.writeText(url) ?? Promise.reject(new Error("No clipboard"));
+        copied.then(
+          () => toast("Board link copied"),
+          () => toast("Couldn't copy. The link is in the address bar.", "error")
+        );
+      },
+      upload: () => fileRef.current?.click(),
+      exportPNG: (withGrid) => {
+        const { primitives } = useBoardStore.getState();
+        if (primitives.length === 0) {
+          toast("Nothing on the board to export yet");
+          return;
+        }
+        exportCanvas(primitives, withGrid);
+        toast(withGrid ? "Exported PNG with grid" : "Exported PNG");
+      },
+      toggleGrid: () => {
+        const { grid, setGrid } = useUIStore.getState();
+        setGrid(!grid);
+      },
+      toggle3d: () => {
+        const { auto3dEnabled, setAuto3dEnabled } = useToolStore.getState();
+        setAuto3dEnabled(!auto3dEnabled);
+        toast(auto3dEnabled ? "Auto 3D off" : "Auto 3D on. Closed pen shapes turn 3D");
+      },
+      fit: () => fitTo(boardBounds(useBoardStore.getState().primitives)),
+      zoomIn: () => zoomBy(ZOOM_STEP),
+      zoomOut: () => zoomBy(1 / ZOOM_STEP),
+      resetZoom,
+      setTitle: sync.setTitle,
+      rename: (name) => {
+        useUserStore.getState().setName(name);
+        sync.rename(name);
+      },
+      setPresenceColor: (color) => {
+        useUserStore.getState().setColor(color);
+        sync.updateUser({ color });
+      },
+      addImage,
+    } satisfies BoardActions & { addImage: typeof addImage };
+  }, [sync, exportCanvas]);
+
+  // One listener owns the board's shortcuts. Dialogs handle their own keys while open.
+  useEffect(() => {
+    const handleKey = (event: KeyboardEvent) => {
+      const key = event.key;
+      const lower = key.toLowerCase();
+      const mod = event.metaKey || event.ctrlKey;
+      const ui = useUIStore.getState();
+
+      if (mod && lower === "k") {
+        event.preventDefault();
+        ui.openOverlay(ui.overlay === "palette" ? null : "palette");
+        return;
+      }
+      if (ui.overlay || event.defaultPrevented) return;
+      if (mod && lower === "s") {
+        event.preventDefault();
+        actions.exportPNG(false);
+        return;
+      }
+      if (isTyping(event.target)) return;
+      if (mod && (lower === "z" || lower === "y")) {
+        event.preventDefault();
+        if (lower === "y" || event.shiftKey) actions.redo();
+        else actions.undo();
+        return;
+      }
+      if (mod || event.altKey) return;
+
+      const tools = useToolStore.getState();
+      let handled = true;
+      if (key === "/") ui.openOverlay("palette");
+      else if (key === "?") ui.openOverlay("keys");
+      else if (/^[1-8]$/.test(key)) tools.setStrokeColor(INKS[Number(key) - 1].hex);
+      else if (key === "[" || key === "]") tools.setStrokeWidth(stepWidth(tools.strokeWidth, key === "]" ? 1 : -1));
+      else if (key === "=" || key === "+") actions.zoomIn();
+      else if (key === "-" || key === "_") actions.zoomOut();
+      else if (key === "0") actions.resetZoom();
+      else if (lower === "f") actions.fit();
+      else if (toolKeyMap[lower]) tools.setActiveTool(toolKeyMap[lower]);
+      else handled = false;
+      if (handled) event.preventDefault();
     };
-  };
+
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [actions]);
+
+  // A board that already has drawings opens framed around them, unless the view has been moved.
+  useEffect(() => {
+    return useBoardStore.subscribe((state, previous) => {
+      if (!state.loaded || previous.loaded || state.primitives.length === 0) return;
+      const { scale, offsetX, offsetY } = useViewStore.getState().transform;
+      if (scale === 1 && offsetX === 0 && offsetY === 0) fitTo(boardBounds(state.primitives), 1);
+    });
+  }, []);
 
   const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     const file = Array.from(event.dataTransfer.files).find((item) => item.type.startsWith("image/"));
     if (!file) return;
-    const point = toCanvasPoint(event.clientX, event.clientY);
-    handleUploadImage(file, point);
+    const { scale, offsetX, offsetY } = useViewStore.getState().transform;
+    actions.addImage(file, { x: (event.clientX - offsetX) / scale, y: (event.clientY - offsetY) / scale });
   };
 
-  useEffect(() => {
-    const handleKey = (event: KeyboardEvent) => {
-      const key = event.key.toLowerCase();
-      if ((event.metaKey || event.ctrlKey) && key === "z") {
-        if (event.shiftKey) {
-          emitRedo();
-        } else {
-          emitUndo();
-        }
-        event.preventDefault();
-        return;
-      }
-
-      if ((event.metaKey || event.ctrlKey) && key === "s") {
-        setExportOpen(true);
-        event.preventDefault();
-        return;
-      }
-
-      if (toolKeyMap[key]) {
-        setActiveTool(toolKeyMap[key]);
-      }
-    };
-
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [emitRedo, emitUndo, setActiveTool]);
-
   return (
-    <div
-      className={styles.root}
-      onDragOver={(event) => event.preventDefault()}
-      onDrop={handleDrop}
-    >
-      <div className={styles.grain} />
+    <div className={styles.root} onDragOver={(event) => event.preventDefault()} onDrop={handleDrop}>
       <Canvas
-        onCreatePrimitive={emitPrimitive}
-        onUpdatePrimitive={(id, changes) => emitPrimitiveUpdate({ id, changes })}
-        onDeletePrimitive={(id) => emitPrimitiveDelete({ id })}
-        onCursorMove={(x, y) => emitCursorMove({ x, y })}
-        onTransformChange={setTransform}
+        onCreatePrimitive={sync.create}
+        onUpdatePrimitive={sync.update}
+        onDeletePrimitive={sync.remove}
+        onCursorMove={sync.cursor}
+        onDraft={sync.showDraft}
+        onDraftEnd={sync.endDraft}
       />
-      <RemoteCursors cursors={cursors} transform={transform} />
-      <NameEditor
-        onRename={(name) => emitRename({ name })}
-        onColorChange={(color) => emitUserUpdate({ color })}
-      />
-      <UserPresence />
-      <ToolHints />
-      <Toolbar
-        onUndo={emitUndo}
-        onRedo={emitRedo}
-        onExport={() => setExportOpen(true)}
-        onUploadImage={(file) => handleUploadImage(file)}
-      />
-      {(uploadError || socketError) && <div role="alert" className={styles.uploadError}>{uploadError || socketError}</div>}
-      <ExportDialog
-        isOpen={exportOpen}
-        onClose={() => setExportOpen(false)}
-        onConfirm={(withGrid) => {
-          exportCanvas(primitives, withGrid);
-          setExportOpen(false);
+      <RemoteCursors onCursor={sync.onCursor} />
+      <BoardChrome actions={actions} />
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.currentTarget.value = "";
+          if (file) actions.addImage(file);
         }}
       />
     </div>

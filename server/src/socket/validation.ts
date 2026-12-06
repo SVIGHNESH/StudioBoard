@@ -23,7 +23,7 @@ const imageSource = z.string().max(2048).refine(src => {
 });
 
 const primitives = z.discriminatedUnion("type", [
-  z.strictObject({ ...base, type: z.enum(["pen", "eraser"]), points: z.array(point).min(1).max(8192), color, width: strokeWidth }),
+  z.strictObject({ ...base, type: z.enum(["pen", "eraser"]), points: z.array(point).min(1).max(8192), x: coordinate.optional(), y: coordinate.optional(), color, width: strokeWidth }),
   z.strictObject({ ...base, type: z.enum(["line", "arrow"]), start: point, end: point, color, width: strokeWidth }),
   z.strictObject({ ...base, type: z.literal("rect"), ...box, ...outline }),
   z.strictObject({ ...base, type: z.literal("ellipse"), cx: coordinate, cy: coordinate, rx: dimension, ry: dimension, rotation: coordinate.optional(), ...outline }),
@@ -37,6 +37,7 @@ export const join = z.strictObject({
   boardId: z.uuidv4(),
   user: z.strictObject({ sessionId: z.string().max(128), name, color }),
 });
+export const title = z.strictObject({ title: z.string().trim().max(80) });
 export const cursor = z.strictObject({ x: coordinate, y: coordinate });
 export const rename = z.strictObject({ name });
 export const profile = z.strictObject({ name: name.optional(), color: color.optional() });
@@ -44,5 +45,10 @@ export const remove = z.strictObject({ id });
 export const update = z.strictObject({
   id,
   changes: z.record(z.string(), z.unknown()),
-  sessionId: z.string().max(128).optional(),
+  transient: z.boolean().optional(),
 });
+export const draft = z.union([
+  z.strictObject({ primitive: primitives }),
+  z.strictObject({ id, points: z.array(point).min(1).max(1024) }),
+  z.strictObject({ id, clear: z.literal(true) }),
+]);

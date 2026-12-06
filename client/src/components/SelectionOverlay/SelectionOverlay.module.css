@@ -7,7 +7,7 @@
 
 .outline {
   position: absolute;
-  border: 1.5px dashed rgba(232, 93, 61, 0.7);
+  border: 1.5px solid var(--accent);
   pointer-events: none;
 }
 
@@ -17,10 +17,10 @@
 
 .handle {
   position: absolute;
-  width: 10px;
-  height: 10px;
-  background: #ffffff;
-  border: 1px solid rgba(232, 93, 61, 0.8);
+  width: 9px;
+  height: 9px;
+  background: var(--surface);
+  border: 1.5px solid var(--accent);
   border-radius: 2px;
   transform: translate(-50%, -50%);
   pointer-events: auto;
@@ -32,8 +32,9 @@
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9);
+  background: var(--surface);
+  border: 1.5px solid var(--accent);
+  box-shadow: 0 1px 3px rgba(17, 17, 17, 0.18);
   transform: translate(-50%, -50%);
   pointer-events: auto;
   cursor: grab;
@@ -46,7 +47,7 @@
 }
 
 .line {
-  stroke: rgba(232, 93, 61, 0.7);
+  stroke: var(--accent);
   stroke-width: 1.5;
   stroke-dasharray: 4 4;
 }

@@ -23,7 +23,7 @@ type ToolState = {
 
 export const useToolStore = create<ToolState>((set) => ({
   activeTool: "pen",
-  strokeColor: "#2C2926",
+  strokeColor: "#111111",
   strokeWidth: 2.5,
   auto3dEnabled: false,
   setActiveTool: (tool) => set({ activeTool: tool }),
