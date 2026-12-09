@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Studio Board - Quiet</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --bg: #fbfbf9;
+    --ink: #111111;
+    --mute: #6e6e6a;
+    --hair: #e6e6e1;
+    --wash: #f1f1ec;
+    --accent: #2b3ff0;
+    --serif: "Instrument Serif", "Iowan Old Style", Georgia, serif;
+    --sans: "Instrument Sans", system-ui, sans-serif;
+    --lift: 0 0 0 1px var(--hair), 0 24px 60px -24px rgba(17, 17, 17, 0.28);
+    --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font: 400 13px/1.4 var(--sans);
+    color: var(--ink);
+    background: var(--bg);
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  [hidden] { display: none !important; }
+  svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  kbd {
+    font: 600 10.5px/1 var(--sans); letter-spacing: 0.02em; white-space: nowrap;
+    min-width: 19px; height: 19px; padding: 0 5px; display: inline-grid; place-items: center;
+    border-radius: 5px; color: var(--mute); box-shadow: inset 0 0 0 1px var(--hair); background: transparent;
+  }
+
+  .stage { position: absolute; inset: 0; }
+  .sb-cursor svg { width: 14px; height: 14px; stroke-width: 1; }
+  .sb-cursor span { left: 12px; top: 13px; font: 600 10.5px/1 var(--sans); letter-spacing: 0.01em; color: #fff; background: var(--c); padding: 3px 6px 3.5px; border-radius: 3px; }
+
+  /* Chrome sits directly on the board and steps back while someone draws. */
+  .q { position: absolute; z-index: 10; transition: opacity 0.3s var(--ease); }
+  .still * { animation: none !important; } /* states opened from the URL hash render settled */
+  body[data-drawing="true"] .q { opacity: 0.2; transition-duration: 0.12s; }
+  @keyframes arrive { from { opacity: 0; } }
+
+  .t {
+    border: 0; background: none; padding: 8px 6px; border-radius: 6px; font-weight: 500; font-size: 13px;
+    text-decoration: underline transparent; text-underline-offset: 4px; text-decoration-thickness: 1px; transition: text-decoration-color 0.15s, color 0.15s;
+  }
+  .t:hover { text-decoration-color: currentColor; }
+
+  /* identity */
+  .id { top: 22px; left: 28px; }
+  .id p { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.01em; display: flex; align-items: center; gap: 7px; }
+  .id p span { font-weight: 400; color: var(--mute); display: inline-flex; align-items: center; gap: 6px; }
+  .id p span::before { content: ""; width: 1px; height: 10px; background: #cfcfc9; margin-right: 1px; }
+  .id input {
+    display: block; margin: 1px 0 0 -2px; padding: 0 2px; border: 0; outline: 0; background: transparent; width: 260px; field-sizing: content; min-width: 80px; max-width: 46vw;
+    font: italic 400 32px/1.15 var(--serif); letter-spacing: -0.005em; text-overflow: ellipsis;
+  }
+  .id input:hover { box-shadow: 0 1px 0 var(--hair); }
+  .id input:focus { box-shadow: 0 1px 0 var(--accent); }
+
+  /* presence + share */
+  .meta { top: 20px; right: 22px; display: flex; align-items: center; gap: 6px; }
+  .pop { position: relative; }
+  .pop > summary { list-style: none; cursor: pointer; }
+  .pop > summary::-webkit-details-marker { display: none; }
+  .who > summary { display: flex; align-items: center; gap: 9px; padding: 8px 8px; border-radius: 6px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .dots { display: flex; gap: 4px; }
+  .dots i, .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex: none; }
+  .sheet { position: absolute; z-index: 40; background: #fff; border-radius: 14px; box-shadow: var(--lift); animation: pop 0.18s var(--ease) both; }
+  @keyframes pop { from { opacity: 0; transform: translateY(4px); } }
+  .who .sheet { top: calc(100% + 8px); right: 0; width: 236px; padding: 14px 16px 10px; }
+  .sheet h3 { margin: 0 0 8px; font: italic 400 19px/1.2 var(--serif); }
+  .person { display: flex; align-items: center; gap: 10px; height: 32px; font-weight: 500; }
+  .person small { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--mute); }
+  .person input { flex: 1; min-width: 0; height: 28px; margin-left: -7px; padding: 0 7px; border: 0; border-radius: 6px; outline: 0; background: transparent; font-weight: 500; box-shadow: inset 0 0 0 1px var(--hair); }
+  .person input:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
+
+  /* the island */
+  .island {
+    bottom: 22px; left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 1px; padding: 5px;
+    background: var(--ink); color: #fff; border-radius: 999px; z-index: 12;
+    box-shadow: 0 14px 34px -14px rgba(17, 17, 17, 0.5);
+  }
+  .ib {
+    position: relative; width: 34px; height: 34px; display: grid; place-items: center; flex: none; padding: 0; border: 0; border-radius: 999px;
+    background: transparent; color: rgba(255, 255, 255, 0.66); transition: color 0.14s, background 0.14s, transform 0.14s;
+  }
+  .ib:hover { color: #fff; background: rgba(255, 255, 255, 0.12); }
+  .ib:active { transform: scale(0.92); }
+  .ib[aria-pressed="true"] { background: #fff; color: var(--ink); }
+  .ib:disabled { color: rgba(255, 255, 255, 0.26); background: none; cursor: default; }
+  .island :focus-visible { outline-color: #fff; outline-offset: -3px; box-shadow: 0 0 0 2px var(--accent); }
+  .sep { width: 1px; height: 18px; margin: 0 7px; background: rgba(255, 255, 255, 0.2); flex: none; }
+  /* A dab of the current ink on a chip of paper. The dab grows with the stroke width. */
+  .inkchip { width: 22px; height: 22px; border-radius: 50%; background: #fff; display: grid; place-items: center; }
+  .inkdot {
+    width: calc(var(--sb-width, 2.5px) * 1.5 + 5px); height: calc(var(--sb-width, 2.5px) * 1.5 + 5px); border-radius: 50%; background: var(--sb-color, #111);
+    box-shadow: inset 0 0 0 1px rgba(17, 17, 17, 0.14); transition: width 0.18s var(--ease), height 0.18s var(--ease), background 0.18s;
+  }
+  .find { height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 7px 0 11px; border: 0; border-radius: 999px; background: transparent; color: rgba(255, 255, 255, 0.66); font-weight: 500; transition: color 0.14s, background 0.14s; }
+  .find:hover { color: #fff; background: rgba(255, 255, 255, 0.12); }
+  .find svg.i { width: 16px; height: 16px; }
+  .find kbd { color: rgba(255, 255, 255, 0.8); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28); height: 22px; border-radius: 999px; padding: 0 8px; }
+
+  .tip {
+    position: absolute; bottom: calc(100% + 14px); left: 50%; z-index: 30; pointer-events: none; white-space: nowrap;
+    display: flex; align-items: center; gap: 8px; padding: 6px 7px 6px 10px; border-radius: 8px; background: var(--ink); color: #fff; font-size: 12px; font-weight: 500;
+    opacity: 0; transform: translate(-50%, 3px); transition: opacity 0.12s, transform 0.12s;
+  }
+  .tip:not(:has(kbd)) { padding-right: 10px; }
+  .tip kbd { color: rgba(255, 255, 255, 0.82); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28); }
+  :is(.ib, .find):hover > .tip, :is(.ib, .find):focus-visible > .tip { opacity: 1; transform: translate(-50%, 0); transition-delay: 0.3s; }
+  .pop[open] > summary > .tip { display: none; }
+
+  /* ink popover */
+  .inkpop .sheet { bottom: calc(100% + 16px); left: 50%; margin-left: -172px; width: 344px; padding: 12px; color: var(--ink); }
+  .inkrow { display: flex; align-items: center; justify-content: space-between; }
+  .inkrow + .inkrow { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hair); }
+  .sw { position: relative; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: transparent; display: grid; place-items: center; overflow: hidden; }
+  .sw::before { content: ""; width: 18px; height: 18px; border-radius: 50%; background: var(--c); transition: transform 0.14s; }
+  .sw:hover::before { transform: scale(1.14); }
+  .sw[aria-pressed="true"]::before { box-shadow: 0 0 0 2.5px #fff, 0 0 0 4px var(--accent); }
+  .sw.custom::before { background: conic-gradient(#e5412d, #e39a12, #1f8a4c, #0e8c84, #2b3ff0, #7a3fe0, #e0457b, #e5412d); }
+  .sw.custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .wt { flex: 1; height: 34px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0; border: 0; border-radius: 8px; background: transparent; font-size: 12px; font-weight: 500; color: var(--mute); }
+  .wt::before { content: ""; width: 16px; height: var(--w); border-radius: 99px; background: currentColor; }
+  .wt:hover { background: var(--wash); color: var(--ink); }
+  .wt[aria-pressed="true"] { color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+
+  /* tool hint: plain type on the board */
+  .hint {
+    bottom: 80px; left: 50%; translate: -50% 0; display: flex; align-items: baseline; gap: 11px; white-space: nowrap; pointer-events: none;
+    opacity: 0; transform: translateY(4px); transition: opacity 0.5s var(--ease), transform 0.5s var(--ease);
+  }
+  .hint[data-show="true"] { opacity: 1; transform: none; transition-duration: 0.18s; }
+  .island:hover ~ .hint, .island:focus-within ~ .hint, .island:has(.pop[open]) ~ .hint, body[data-drawing="true"] .hint { opacity: 0; }
+  .hint b { font: italic 400 26px/1 var(--serif); }
+  .hint span { color: var(--mute); }
+  .hint kbd { align-self: center; margin-top: 5px; }
+
+  /* zoom + help */
+  .zoom { bottom: 22px; left: 22px; display: flex; align-items: center; }
+  .zoom .t { font-variant-numeric: tabular-nums; min-width: 30px; }
+  .zoom .aux { color: var(--mute); opacity: 0; transition: opacity 0.18s, color 0.15s, text-decoration-color 0.15s; }
+  .zoom .aux:hover { color: var(--ink); }
+  .zoom:hover .aux, .zoom:focus-within .aux { opacity: 1; }
+  .help { bottom: 24px; right: 24px; width: 32px; height: 32px; border: 0; border-radius: 50%; background: transparent; box-shadow: inset 0 0 0 1px #cfcfc9; font-weight: 600; color: var(--mute); transition: color 0.15s, box-shadow 0.15s, opacity 0.3s var(--ease); }
+  .help:hover { color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+  .mhist { display: none; bottom: 22px; right: 22px; }
+
+  .toasts { position: absolute; z-index: 50; top: 22px; left: 50%; translate: -50% 0; display: grid; gap: 6px; justify-items: center; pointer-events: none; }
+  .sb-toast { padding: 8px 14px; border-radius: 999px; background: var(--ink); color: #fff; font-weight: 500; font-size: 12.5px; animation: pop 0.22s var(--ease) both; transition: opacity 0.25s; }
+  .sb-toast[data-leaving] { opacity: 0; }
+
+  /* overlays */
+  .scrim { position: fixed; inset: 0; z-index: 80; background: rgba(251, 251, 249, 0.76); backdrop-filter: blur(2px); display: grid; justify-items: center; align-items: start; padding: 15vh 16px 16px; animation: arrive 0.16s both; }
+  .dialog { width: min(600px, 100%); background: #fff; border-radius: 16px; box-shadow: var(--lift), 0 2px 6px rgba(17, 17, 17, 0.04); animation: drop 0.2s var(--ease) both; overflow: hidden; }
+  @keyframes drop { from { opacity: 0; transform: translateY(8px) scale(0.985); } }
+
+  .pin { display: flex; align-items: center; gap: 12px; padding: 0 18px 0 20px; height: 64px; border-bottom: 1px solid var(--hair); }
+  .pin svg.i { color: var(--mute); }
+  .pin input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; font: 400 26px/1 var(--serif); padding: 0 0 3px; }
+  .pin input::placeholder { font-style: italic; color: var(--mute); }
+  .plist { max-height: min(432px, 56vh); overflow-y: auto; padding: 4px 8px 8px; scroll-padding: 34px 0 8px; scrollbar-width: thin; scrollbar-color: #d5d5cf transparent; }
+  .phead { margin: 0; padding: 12px 12px 5px; font: italic 400 16px/1.2 var(--serif); color: var(--mute); position: sticky; top: -4px; background: linear-gradient(#fff 78%, rgba(255, 255, 255, 0)); z-index: 1; }
+  .row { display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 10px 0 12px; border-radius: 9px; font-weight: 500; cursor: pointer; }
+  .row .lead { width: 18px; height: 18px; display: grid; place-items: center; flex: none; color: var(--ink); }
+  .row .chip { width: 14px; height: 14px; border-radius: 50%; background: var(--c); }
+  .row .bar { width: 18px; height: var(--w); border-radius: 99px; background: currentColor; }
+  .row .sub { font-weight: 400; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .row .end { margin-left: auto; display: flex; align-items: center; gap: 8px; flex: none; }
+  .row .tag { font-size: 11.5px; font-weight: 500; color: var(--mute); }
+  .row[aria-disabled="true"] { color: #8a8a85; cursor: default; }
+  .row[aria-disabled="true"] .lead { color: #8a8a85; }
+  .row[aria-selected="true"] { background: var(--accent); color: #fff; }
+  .row[aria-selected="true"] :is(.lead, .sub, .tag, kbd) { color: #fff; }
+  .row[aria-selected="true"] .sub, .row[aria-selected="true"] .tag { opacity: 0.82; }
+  .row[aria-selected="true"] kbd { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.45); }
+  .row[aria-selected="true"] .chip { box-shadow: 0 0 0 1.5px #fff; }
+  .row[aria-selected="true"][aria-disabled="true"] { background: var(--wash); color: var(--mute); }
+  .row[aria-selected="true"][aria-disabled="true"] :is(.lead, .sub, .tag, kbd) { color: var(--mute); }
+  .none { padding: 34px 12px 38px; text-align: center; font: italic 400 22px/1.3 var(--serif); color: var(--mute); }
+  .pfoot { display: flex; align-items: center; gap: 16px; padding: 10px 18px; border-top: 1px solid var(--hair); font-size: 12px; color: var(--mute); }
+  .pfoot span { display: inline-flex; align-items: center; gap: 6px; }
+  .pfoot p { margin: 0 0 0 auto; font-variant-numeric: tabular-nums; }
+  .pfoot b { font-weight: 500; }
+
+  .keys { width: min(620px, 100%); padding: 26px 30px 26px; position: relative; }
+  .keys h2 { margin: 0 0 16px; font: italic 400 34px/1 var(--serif); }
+  .keys .x { position: absolute; top: 20px; right: 20px; width: 32px; height: 32px; border: 0; border-radius: 50%; background: transparent; color: var(--mute); display: grid; place-items: center; }
+  .keys .x:hover { background: var(--wash); color: var(--ink); }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 36px; }
+  .cols h3 { margin: 0 0 4px; font: italic 400 16px/1.2 var(--serif); color: var(--mute); }
+  .cols dl { margin: 0; }
+  .cols dl div { display: flex; align-items: center; justify-content: space-between; height: 31px; border-top: 1px solid var(--hair); }
+  .cols dt { font-weight: 500; }
+  .cols dd { margin: 0; display: flex; gap: 4px; }
+
+  @media (hover: none) { .zoom .aux { opacity: 1; } .tip { display: none; } }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  }
+  @media (max-width: 720px) {
+    .id { top: 14px; left: 16px; }
+    .id input { font-size: 25px; max-width: 54vw; }
+    .meta { top: 10px; right: 8px; gap: 0; }
+    .island { left: 12px; right: 12px; bottom: 12px; translate: none; padding: 4px; gap: 0; }
+    .island > .ib, .island > .pop, .island > .find { flex: 1 1 0; min-width: 0; }
+    .island .ib { width: 100%; height: 40px; }
+    .island .sep, .island [data-action="undo"], .island [data-action="redo"] { display: none; }
+    .find { height: 40px; padding: 0; justify-content: center; }
+    .find > span:not(.tip), .find kbd { display: none; }
+    .tip { display: none; }
+    .inkpop { position: static; }
+    .inkpop .sheet { left: 0; right: 0; margin: 0 auto; width: min(344px, 100%); bottom: calc(100% + 12px); }
+    .zoom { left: 10px; bottom: 62px; }
+    .zoom .aux { opacity: 1; }
+    .help { display: none; }
+    .mhist { display: flex; right: 10px; bottom: 62px; }
+    .hint { bottom: 108px; }
+    .hint span, .hint kbd { display: none; }
+    .island:has(.pop[open]) ~ :is(.zoom, .mhist) { opacity: 0; pointer-events: none; }
+    .toasts { top: 78px; }
+    .scrim { padding: 12px; }
+    .pin { height: 56px; padding: 0 14px 0 16px; }
+    .pin input { font-size: 22px; }
+    .plist { max-height: 62vh; }
+    .row .sub { display: none; }
+    .pfoot span { display: none; }
+    .keys { padding: 22px 20px; }
+    .cols { grid-template-columns: 1fr; gap: 18px; }
+    .scrim:has(.keys) { overflow-y: auto; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-select" viewBox="0 0 20 20"><path d="M4.5 3.5l4.6 12 1.8-4.9 4.9-1.8z" /></symbol>
+    <symbol id="i-pen" viewBox="0 0 20 20"><path d="M3.5 16.5l1-3.8 8.9-8.9a1.6 1.6 0 0 1 2.3 0l.5.5a1.6 1.6 0 0 1 0 2.3l-8.9 8.9z" /><path d="M11.8 5.4l2.8 2.8" /></symbol>
+    <symbol id="i-eraser" viewBox="0 0 20 20"><path d="M9 16.5h7.5" /><path d="M3.6 11.6l7.3-7.3a1.5 1.5 0 0 1 2.1 0l3 3a1.5 1.5 0 0 1 0 2.1l-7.1 7.1H6.4l-2.8-2.8a1.5 1.5 0 0 1 0-2.1z" /><path d="M7.3 7.9l5 5" /></symbol>
+    <symbol id="i-line" viewBox="0 0 20 20"><path d="M4 16L16 4" /></symbol>
+    <symbol id="i-rect" viewBox="0 0 20 20"><rect x="3.5" y="4.5" width="13" height="11" rx="1.5" /></symbol>
+    <symbol id="i-ellipse" viewBox="0 0 20 20"><ellipse cx="10" cy="10" rx="6.8" ry="5.6" /></symbol>
+    <symbol id="i-arrow" viewBox="0 0 20 20"><path d="M4.5 15.5l11-11" /><path d="M9 4.5h6.5V11" /></symbol>
+    <symbol id="i-text" viewBox="0 0 20 20"><path d="M4.5 6.5v-2h11v2" /><path d="M10 4.5v11" /><path d="M8 15.5h4" /></symbol>
+    <symbol id="i-undo" viewBox="0 0 20 20"><path d="M7.5 4.5L4 8l3.5 3.5" /><path d="M4 8h7.5a4.25 4.25 0 0 1 0 8.5H9" /></symbol>
+    <symbol id="i-redo" viewBox="0 0 20 20"><path d="M12.5 4.5L16 8l-3.5 3.5" /><path d="M16 8H8.5a4.25 4.25 0 0 0 0 8.5H11" /></symbol>
+    <symbol id="i-image" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="2" /><circle cx="7.2" cy="8" r="1.3" /><path d="M3.5 14.2l3.8-3.6 3 2.7 2.5-2.2 3.7 3.4" /></symbol>
+    <symbol id="i-cube" viewBox="0 0 20 20"><path d="M10 2.8l6.2 3.5v7.4L10 17.2l-6.2-3.5V6.3z" /><path d="M3.8 6.3L10 9.9l6.2-3.6" /><path d="M10 9.9v7.3" /></symbol>
+    <symbol id="i-export" viewBox="0 0 20 20"><path d="M10 3.5v9" /><path d="M6.5 9l3.5 3.5L13.5 9" /><path d="M4 16h12" /></symbol>
+    <symbol id="i-link" viewBox="0 0 20 20"><path d="M8.6 11.4a3 3 0 0 0 4.2 0l2.6-2.6a3 3 0 0 0-4.2-4.2l-.9.9" /><path d="M11.4 8.6a3 3 0 0 0-4.2 0l-2.6 2.6a3 3 0 0 0 4.2 4.2l.9-.9" /></symbol>
+    <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4.5v11M4.5 10h11" /></symbol>
+    <symbol id="i-minus" viewBox="0 0 20 20"><path d="M4.5 10h11" /></symbol>
+    <symbol id="i-fit" viewBox="0 0 20 20"><path d="M4 7.5V4h3.5M16 7.5V4h-3.5M4 12.5V16h3.5M16 12.5V16h-3.5" /></symbol>
+    <symbol id="i-grid" viewBox="0 0 20 20"><rect x="3.5" y="3.5" width="13" height="13" rx="1.5" /><path d="M3.5 10h13M10 3.5v13" /></symbol>
+    <symbol id="i-search" viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.2" /><path d="M13 13l3.5 3.5" /></symbol>
+    <symbol id="i-close" viewBox="0 0 20 20"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9" /></symbol>
+    <symbol id="i-keys" viewBox="0 0 20 20"><rect x="2.5" y="5" width="15" height="10" rx="2" /><path d="M5.5 8.2h.01M8.5 8.2h.01M11.5 8.2h.01M14.5 8.2h.01M6.5 11.8h7" /></symbol>
+    <symbol id="i-drop" viewBox="0 0 20 20"><path d="M10 3.2c2.6 3 4.6 5.300 4.600 7.800a4.600 4.600 0 0 1-9.200 0c0-2.500 2-4.800 4.600-7.800z" /></symbol>
+  </defs>
+</svg>
+
+<div class="stage">
+  <canvas data-sb-canvas aria-label="Board canvas"></canvas>
+  <div data-sb-cursors></div>
+</div>
+
+<header class="q id">
+  <p>Studio Board<span>Saved</span></p>
+  <input value="Pricing review" aria-label="Board name" spellcheck="false" />
+</header>
+
+<div class="q meta">
+  <details class="pop who">
+    <summary aria-label="People on this board">
+      <span class="dots" aria-hidden="true"><i style="--c:#111111"></i><i style="--c:#c2255c"></i><i style="--c:#2b3ff0"></i><i style="--c:#1f7a45"></i></span>
+      <span><span data-bind="peers">4</span> here</span>
+    </summary>
+    <div class="sheet">
+      <h3>On this board</h3>
+      <div class="person"><span class="dot" style="--c:#111111"></span><input data-name-input value="You" maxlength="80" aria-label="Your name" /></div>
+      <div class="person"><span class="dot" style="--c:#c2255c"></span>Maya<small>annotating</small></div>
+      <div class="person"><span class="dot" style="--c:#2b3ff0"></span>Ravi<small>viewing</small></div>
+      <div class="person"><span class="dot" style="--c:#1f7a45"></span>Jun<small>drawing</small></div>
+    </div>
+  </details>
+  <button class="t" data-action="share">Share</button>
+</div>
+
+<nav class="q island" aria-label="Tools">
+  <button class="ib" data-tool="select" aria-label="Select"><svg class="i"><use href="#i-select" /></svg><span class="tip">Select<kbd>V</kbd></span></button>
+  <button class="ib" data-tool="pen" aria-label="Pen"><svg class="i"><use href="#i-pen" /></svg><span class="tip">Pen<kbd>P</kbd></span></button>
+  <button class="ib" data-tool="eraser" aria-label="Eraser"><svg class="i"><use href="#i-eraser" /></svg><span class="tip">Eraser<kbd>E</kbd></span></button>
+  <button class="ib" data-tool="line" aria-label="Line"><svg class="i"><use href="#i-line" /></svg><span class="tip">Line<kbd>L</kbd></span></button>
+  <button class="ib" data-tool="arrow" aria-label="Arrow"><svg class="i"><use href="#i-arrow" /></svg><span class="tip">Arrow<kbd>A</kbd></span></button>
+  <button class="ib" data-tool="rect" aria-label="Rectangle"><svg class="i"><use href="#i-rect" /></svg><span class="tip">Rectangle<kbd>R</kbd></span></button>
+  <button class="ib" data-tool="ellipse" aria-label="Ellipse"><svg class="i"><use href="#i-ellipse" /></svg><span class="tip">Ellipse<kbd>O</kbd></span></button>
+  <button class="ib" data-tool="text" aria-label="Text"><svg class="i"><use href="#i-text" /></svg><span class="tip">Text<kbd>T</kbd></span></button>
+  <span class="sep"></span>
+  <details class="pop inkpop">
+    <summary class="ib" aria-label="Ink colour and stroke width"><span class="inkchip"><span class="inkdot"></span></span><span class="tip">Ink and stroke<kbd>1-8</kbd><kbd>[ ]</kbd></span></summary>
+    <div class="sheet">
+      <div class="inkrow" role="group" aria-label="Ink colour">
+        <button class="sw" data-color="#111111" style="--c:#111111" aria-label="Ink"></button>
+        <button class="sw" data-color="#E5412D" style="--c:#e5412d" aria-label="Red"></button>
+        <button class="sw" data-color="#2B3FF0" style="--c:#2b3ff0" aria-label="Ultramarine"></button>
+        <button class="sw" data-color="#1F8A4C" style="--c:#1f8a4c" aria-label="Green"></button>
+        <button class="sw" data-color="#E39A12" style="--c:#e39a12" aria-label="Amber"></button>
+        <button class="sw" data-color="#7A3FE0" style="--c:#7a3fe0" aria-label="Purple"></button>
+        <button class="sw" data-color="#E0457B" style="--c:#e0457b" aria-label="Pink"></button>
+        <button class="sw" data-color="#0E8C84" style="--c:#0e8c84" aria-label="Teal"></button>
+        <label class="sw custom" aria-label="Custom colour"><input type="color" data-color-input value="#111111" id="customInk" /></label>
+      </div>
+      <div class="inkrow" role="group" aria-label="Stroke width">
+        <button class="wt" data-width="1.5" style="--w:1.5px">Fine</button>
+        <button class="wt" data-width="2.5" style="--w:2.5px">Medium</button>
+        <button class="wt" data-width="4" style="--w:4px">Bold</button>
+        <button class="wt" data-width="7" style="--w:7px">Marker</button>
+      </div>
+    </div>
+  </details>
+  <span class="sep"></span>
+  <button class="ib" data-action="undo" aria-label="Undo"><svg class="i"><use href="#i-undo" /></svg><span class="tip"><span data-bind="undo-label">Undo</span><kbd>Ctrl Z</kbd></span></button>
+  <button class="ib" data-action="redo" aria-label="Redo"><svg class="i"><use href="#i-redo" /></svg><span class="tip"><span data-bind="redo-label">Redo</span><kbd>Ctrl Shift Z</kbd></span></button>
+  <span class="sep"></span>
+  <button class="find" data-open="palette" aria-label="Open command palette" aria-haspopup="dialog" style="position:relative"><svg class="i"><use href="#i-search" /></svg><span>Search</span><kbd>Ctrl K</kbd><span class="tip">Everything else lives here</span></button>
+</nav>
+
+<div class="q hint" aria-live="polite"><b data-bind="tool">Pen</b><span data-bind="hint"></span><kbd data-bind="key">P</kbd></div>
+
+<div class="q zoom" role="group" aria-label="Zoom">
+  <button class="t" data-action="zoom-reset" aria-label="Reset zoom to 100%"><span data-bind="zoom">100%</span></button>
+  <button class="t aux" data-action="zoom-out" aria-label="Zoom out">&minus;</button>
+  <button class="t aux" data-action="zoom-in" aria-label="Zoom in">+</button>
+  <button class="t aux" data-action="zoom-fit">Fit</button>
+</div>
+
+<div class="q mhist" role="group" aria-label="History">
+  <button class="t" data-action="undo">Undo</button>
+  <button class="t" data-action="redo">Redo</button>
+</div>
+
+<button class="q help" data-open="keys" aria-label="Keyboard shortcuts" aria-haspopup="dialog">?</button>
+
+<div class="toasts" data-sb-toasts></div>
+
+<div class="scrim" data-overlay="palette" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div class="pin">
+      <svg class="i" aria-hidden="true"><use href="#i-search" /></svg>
+      <input id="q" type="text" role="combobox" aria-expanded="true" aria-controls="plist" aria-autocomplete="list" aria-label="Search tools and actions" placeholder="Do anything on this board" autocomplete="off" spellcheck="false" />
+      <kbd>Esc</kbd>
+    </div>
+    <div class="plist" id="plist" role="listbox" aria-label="Commands"></div>
+    <div class="pfoot">
+      <span><kbd>&uarr;</kbd><kbd>&darr;</kbd>Move</span>
+      <span><kbd>Enter</kbd>Run</span>
+      <p><b data-bind="objects">9</b> objects, <b data-bind="peers">4</b> people</p>
+    </div>
+  </div>
+</div>
+
+<div class="scrim" data-overlay="keys" hidden>
+  <div class="dialog keys" role="dialog" aria-modal="true" aria-labelledby="keysTitle">
+    <button class="x" data-close aria-label="Close shortcuts"><svg class="i"><use href="#i-close" /></svg></button>
+    <h2 id="keysTitle">Keys</h2>
+    <div class="cols">
+      <div>
+        <h3>Tools</h3>
+        <dl>
+          <div><dt>Select</dt><dd><kbd>V</kbd></dd></div>
+          <div><dt>Pen</dt><dd><kbd>P</kbd></dd></div>
+          <div><dt>Eraser</dt><dd><kbd>E</kbd></dd></div>
+          <div><dt>Line</dt><dd><kbd>L</kbd></dd></div>
+          <div><dt>Arrow</dt><dd><kbd>A</kbd></dd></div>
+          <div><dt>Rectangle</dt><dd><kbd>R</kbd></dd></div>
+          <div><dt>Ellipse</dt><dd><kbd>O</kbd></dd></div>
+          <div><dt>Text</dt><dd><kbd>T</kbd></dd></div>
+          <div><dt>Ink colour</dt><dd><kbd>1</kbd><kbd>8</kbd></dd></div>
+          <div><dt>Thinner, thicker stroke</dt><dd><kbd>[</kbd><kbd>]</kbd></dd></div>
+        </dl>
+      </div>
+      <div>
+        <h3>Board</h3>
+        <dl>
+          <div><dt>Command palette</dt><dd><kbd>Ctrl K</kbd><kbd>/</kbd></dd></div>
+          <div><dt>Undo for everyone</dt><dd><kbd>Ctrl Z</kbd></dd></div>
+          <div><dt>Redo</dt><dd><kbd>Ctrl Shift Z</kbd></dd></div>
+          <div><dt>Export PNG</dt><dd><kbd>Ctrl S</kbd></dd></div>
+          <div><dt>Pan</dt><dd><kbd>Space</kbd><kbd>Drag</kbd></dd></div>
+          <div><dt>Zoom</dt><dd><kbd>+</kbd><kbd>&minus;</kbd><kbd>Ctrl Scroll</kbd></dd></div>
+          <div><dt>Zoom to 100%</dt><dd><kbd>0</kbd></dd></div>
+          <div><dt>Zoom to fit</dt><dd><kbd>F</kbd></dd></div>
+          <div><dt>Remove selection</dt><dd><kbd>Del</kbd></dd></div>
+          <div><dt>These shortcuts</dt><dd><kbd>?</kbd></dd></div>
+        </dl>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  window.SB_CONFIG = {
+    ink: "#111111",
+    palette: ["#111111", "#E5412D", "#2B3FF0", "#1F8A4C", "#E39A12", "#7A3FE0", "#E0457B", "#0E8C84"],
+    grid: "dots",
+    gridColor: "rgba(17,17,17,0.10)",
+    gridMajor: "rgba(17,17,17,0.22)",
+    selection: "#2B3FF0",
+    canvasBg: "#FBFBF9",
+    textFont: '"Instrument Sans", system-ui, sans-serif',
+    me: { name: "You", color: "#111111" },
+    peers: [{ name: "Maya", color: "#C2255C" }, { name: "Ravi", color: "#2B3FF0" }, { name: "Jun", color: "#1F7A45" }],
+    fitPadding: { top: 124, right: 120, bottom: 150, left: 120 },
+    fitPaddingCompact: { top: 104, right: 22, bottom: 150, left: 22 },
+  };
+</script>
+<script src="./engine.js"></script>
+<script>
+(() => {
+  const SB = window.SB;
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const flags = new Set(window.location.hash.slice(1).split(",").filter(Boolean));
+  if (flags.size) document.documentElement.classList.add("still");
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  if (mac) for (const el of document.querySelectorAll("kbd")) el.textContent = el.textContent.replace("Ctrl", "Cmd");
+  const mod = mac ? "Cmd" : "Ctrl";
+
+  /* popovers */
+  const closePops = (except) => { for (const pop of document.querySelectorAll("details.pop[open]")) if (pop !== except) pop.open = false; };
+  document.addEventListener("pointerdown", (event) => closePops(event.target.closest("details.pop")));
+
+  /* tool hint: shows when the tool changes, then leaves */
+  const hint = $(".hint");
+  let lastTool = null;
+  let hintTimer = 0;
+  const showHint = (ms) => {
+    hint.dataset.show = "true";
+    window.clearTimeout(hintTimer);
+    if (ms && !flags.has("hint")) hintTimer = window.setTimeout(() => { hint.dataset.show = "false"; }, ms);
+  };
+  // The first hint orients a newcomer and stays until they touch the board or a key.
+  const dismissFirst = () => {
+    window.removeEventListener("pointerdown", dismissFirst, true);
+    window.removeEventListener("keydown", dismissFirst, true);
+    if (hint.dataset.show === "true" && !hintTimer) showHint(1400);
+  };
+  window.addEventListener("pointerdown", dismissFirst, true);
+  window.addEventListener("keydown", dismissFirst, true);
+
+  /* command palette */
+  const INKS = [["Ink", "#111111"], ["Red", "#E5412D"], ["Ultramarine", "#2B3FF0"], ["Green", "#1F8A4C"], ["Amber", "#E39A12"], ["Purple", "#7A3FE0"], ["Pink", "#E0457B"], ["Teal", "#0E8C84"]];
+  const WIDTHS = [["Fine", 1.5], ["Medium", 2.5], ["Bold", 4], ["Marker", 7]];
+  const icon = (id) => `<svg class="i" aria-hidden="true"><use href="#i-${id}" /></svg>`;
+  const bound = (name) => $(`[data-bind="${name}"]`).textContent;
+
+  const commands = () => {
+    const s = SB.state;
+    const onOff = (value) => (value ? "On" : "Off");
+    return [
+      ...SB.TOOLS.map((tool) => ({ group: "Tools", label: tool.label, sub: tool.hint, lead: icon(tool.id), keys: [tool.key], tag: s.tool === tool.id ? "Current" : "", run: () => SB.setTool(tool.id) })),
+      { group: "Actions", label: bound("undo-label"), words: "undo back revert", lead: icon("undo"), keys: [`${mod} Z`], disabled: s.ptr === 0, run: () => SB.undo() },
+      { group: "Actions", label: bound("redo-label"), words: "redo forward again", lead: icon("redo"), keys: [`${mod} Shift Z`], disabled: s.ptr >= s.history.length, run: () => SB.redo() },
+      { group: "Actions", label: "Copy share link", words: "invite collaborate url people", lead: icon("link"), run: () => SB.share() },
+      { group: "Actions", label: "Add image", words: "upload picture photo screenshot file", sub: "or drop one on the board", lead: icon("image"), run: () => SB.upload() },
+      { group: "Actions", label: "Export PNG", words: "download save image", lead: icon("export"), keys: [`${mod} S`], run: () => SB.exportPNG(false) },
+      { group: "Actions", label: "Export PNG with grid", words: "download save image", lead: icon("export"), run: () => SB.exportPNG(true) },
+      { group: "Actions", label: "Toggle grid", words: "dots show hide", lead: icon("grid"), tag: onOff(s.grid), run: () => SB.run("toggle-grid") },
+      { group: "Actions", label: "Toggle Auto 3D", words: "three shapes convert", sub: "turn drawn shapes into 3D", lead: icon("cube"), tag: onOff(s.auto3d), run: () => SB.run("toggle-3d") },
+      { group: "View", label: "Zoom to fit", words: "view everything", lead: icon("fit"), keys: ["F"], run: () => SB.fit() },
+      { group: "View", label: "Zoom to 100%", words: "view reset actual", lead: icon("search"), keys: ["0"], run: () => SB.resetZoom() },
+      { group: "View", label: "Zoom in", words: "view closer", lead: icon("plus"), keys: ["+"], run: () => SB.zoomBy(1.2) },
+      { group: "View", label: "Zoom out", words: "view further", lead: icon("minus"), keys: ["−"], run: () => SB.zoomBy(1 / 1.2) },
+      { group: "View", label: "Keyboard shortcuts", words: "help keys cheat sheet", lead: icon("keys"), keys: ["?"], run: () => open("keys") },
+      ...INKS.map(([name, hex], i) => ({ group: "Ink", label: name, words: "colour color ink", lead: `<span class="chip" style="--c:${hex}"></span>`, keys: [String(i + 1)], tag: s.color.toLowerCase() === hex.toLowerCase() ? "Current" : "", run: () => SB.setColor(hex) })),
+      { group: "Ink", label: "Custom colour", words: "color picker hex", lead: icon("drop"), run: () => { const pop = $(".inkpop"); pop.open = true; $("#customInk").click(); } },
+      ...WIDTHS.map(([name, width]) => ({ group: "Stroke", label: `${name} stroke`, words: "width thickness size weight", sub: `${width}px`, lead: `<span class="bar" style="--w:${width}px"></span>`, tag: s.width === width ? "Current" : "", run: () => SB.setWidth(width) })),
+    ];
+  };
+
+  const score = (cmd, query) => {
+    if (!query) return 1;
+    const label = cmd.label.toLowerCase();
+    const hay = `${label} ${cmd.words || ""} ${cmd.group.toLowerCase()}`;
+    if (label.startsWith(query)) return 100;
+    // A match on an earlier word of the label outranks a later one: "grid" means Toggle grid, not Export PNG with grid.
+    const at = label.split(/\s+/).findIndex((word) => word.startsWith(query));
+    if (at > 0) return 80 - at;
+    if (hay.split(/\s+/).some((word) => word.startsWith(query))) return 60;
+    if (hay.includes(query)) return 40;
+    let seen = 0;
+    for (const ch of label) if (ch === query[seen]) seen += 1;
+    return seen === query.length ? 10 : 0;
+  };
+
+  const overlays = { palette: $('[data-overlay="palette"]'), keys: $('[data-overlay="keys"]') };
+  const input = $("#q");
+  const list = $("#plist");
+  let active = null;
+  let returnFocus = null;
+  let shown = [];
+  let selected = 0;
+
+  const render = (keepSelection) => {
+    const query = input.value.trim().toLowerCase();
+    const scored = commands().map((cmd) => ({ cmd, value: score(cmd, query) })).filter((item) => item.value > 0);
+    const groups = [];
+    for (const item of scored) {
+      let group = groups.find((entry) => entry.name === item.cmd.group);
+      if (!group) groups.push((group = { name: item.cmd.group, items: [], best: 0 }));
+      group.items.push(item);
+      group.best = Math.max(group.best, item.value);
+    }
+    if (query) {
+      groups.sort((a, b) => b.best - a.best);
+      for (const group of groups) group.items.sort((a, b) => b.value - a.value);
+    }
+    shown = groups.flatMap((group) => group.items.map((item) => item.cmd));
+    if (!keepSelection) selected = Math.max(0, shown.findIndex((cmd) => !cmd.disabled));
+    selected = Math.min(selected, Math.max(0, shown.length - 1));
+    if (shown.length === 0) {
+      list.innerHTML = `<p class="none"></p>`;
+      list.firstChild.textContent = `Nothing here for "${input.value.trim()}"`;
+      input.removeAttribute("aria-activedescendant");
+      return;
+    }
+    let index = 0;
+    list.innerHTML = groups.map((group) => `<p class="phead" role="presentation">${group.name}</p>` + group.items.map(({ cmd }) => {
+      const i = index++;
+      const end = (cmd.tag ? `<span class="tag">${cmd.tag}</span>` : "") + (cmd.keys || []).map((key) => `<kbd>${key}</kbd>`).join("");
+      return `<div class="row" role="option" id="opt-${i}" data-i="${i}" aria-selected="${i === selected}"${cmd.disabled ? ' aria-disabled="true"' : ""}><span class="lead">${cmd.lead}</span><span>${cmd.label}</span>${cmd.sub ? `<span class="sub">${cmd.sub}</span>` : ""}<span class="end">${end}</span></div>`;
+    }).join("")).join("");
+    input.setAttribute("aria-activedescendant", `opt-${selected}`);
+  };
+
+  const select = (index, scroll) => {
+    if (shown.length === 0) return;
+    selected = (index + shown.length) % shown.length;
+    for (const row of list.querySelectorAll(".row")) row.setAttribute("aria-selected", String(Number(row.dataset.i) === selected));
+    input.setAttribute("aria-activedescendant", `opt-${selected}`);
+    if (scroll) {
+      if (selected === 0) list.scrollTop = 0;
+      else $(`#opt-${selected}`, list).scrollIntoView({ block: "nearest" });
+    }
+  };
+
+  const close = () => {
+    if (!active) return;
+    overlays[active].hidden = true;
+    active = null;
+    if (returnFocus && document.contains(returnFocus)) returnFocus.focus({ preventScroll: true });
+    returnFocus = null;
+  };
+
+  function open(name) {
+    if (active === name) return;
+    const from = active ? returnFocus : document.activeElement;
+    if (active) overlays[active].hidden = true;
+    closePops();
+    active = name;
+    returnFocus = from;
+    overlays[name].hidden = false;
+    if (name === "palette") {
+      input.value = [...flags].find((flag) => flag.startsWith("q="))?.slice(2) || "";
+      render();
+      list.scrollTop = 0;
+      input.focus();
+    } else {
+      $("[data-close]", overlays[name]).focus();
+    }
+  }
+
+  const runSelected = () => {
+    const cmd = shown[selected];
+    if (!cmd || cmd.disabled) return;
+    close();
+    cmd.run();
+  };
+
+  input.addEventListener("input", () => { render(); list.scrollTop = 0; });
+  list.addEventListener("mousemove", (event) => {
+    const row = event.target.closest(".row");
+    if (row && Number(row.dataset.i) !== selected) select(Number(row.dataset.i), false);
+  });
+  list.addEventListener("click", (event) => {
+    const row = event.target.closest(".row");
+    if (!row) return;
+    select(Number(row.dataset.i), false);
+    runSelected();
+  });
+  for (const scrim of Object.values(overlays)) scrim.addEventListener("pointerdown", (event) => { if (event.target === scrim) close(); });
+  document.addEventListener("click", (event) => {
+    const opener = event.target.closest("[data-open]");
+    if (opener) open(opener.dataset.open);
+    else if (event.target.closest("[data-close]")) close();
+  });
+
+  const typing = (target) => target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+  document.addEventListener("keydown", (event) => {
+    const key = event.key;
+    if ((event.metaKey || event.ctrlKey) && key.toLowerCase() === "k") {
+      event.preventDefault();
+      if (active === "palette") close(); else open("palette");
+      return;
+    }
+    if (active) {
+      if (key === "Escape") { event.preventDefault(); close(); }
+      else if (key === "Tab") event.preventDefault(); // each overlay holds a single stop, so focus stays inside
+      else if (active === "palette") {
+        if (key === "ArrowDown") { event.preventDefault(); select(selected + 1, true); }
+        else if (key === "ArrowUp") { event.preventDefault(); select(selected - 1, true); }
+        else if (key === "Home" && !input.value) { event.preventDefault(); select(0, true); }
+        else if (key === "End" && !input.value) { event.preventDefault(); select(shown.length - 1, true); }
+        else if (key === "Enter") { event.preventDefault(); runSelected(); }
+      }
+      event.stopPropagation();
+      return;
+    }
+    if (key === "Escape") { closePops(); return; }
+    if (typing(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (key === "/") { event.preventDefault(); open("palette"); }
+    else if (key === "?") { event.preventDefault(); open("keys"); }
+  }, true);
+
+  SB.on((state) => {
+    if (state.tool !== lastTool) {
+      const first = lastTool === null;
+      lastTool = state.tool;
+      showHint(first ? 0 : 2200);
+    }
+    if (active === "palette") render(true);
+  });
+
+  if (flags.has("palette")) open("palette");
+  else if (flags.has("keys")) open("keys");
+  if (flags.has("ink")) $(".inkpop").open = true;
+  if (flags.has("who")) $(".who").open = true;
+})();
+</script>
+</body>
+</html>

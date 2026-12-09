@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Studio Board - Marker Tray</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --bg: #f1f0f8;
+    --paper: #ffffff;
+    --well: #e4e2f0;
+    --ink: #17151f;
+    --ink-2: #4a4660;
+    --ink-3: #6b6780;
+    --sun: #ffc93c;
+    --tomato: #ff5a4e;
+    --cobalt: #3d5afe;
+    --mint: #1fb58f;
+    --grape: #8e4fe0;
+    --gum: #ff7fbf;
+    --me: #ff5a4e;
+    /* one outline weight, one shadow rule: offset equals lift, never blurred */
+    --o: 2px solid var(--ink);
+    --sh-1: 2px 2px 0 var(--ink);
+    --sh-2: 3px 3px 0 var(--ink);
+    --sh-3: 4px 4px 0 var(--ink);
+    --r-s: 10px;
+    --r-m: 14px;
+    --r-l: 20px;
+    --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --display: "Bricolage Grotesque", "Figtree", system-ui, sans-serif;
+    --body: "Figtree", system-ui, sans-serif;
+    --tile: 48px;
+    --gap: 5px;
+    --mk: 24px;
+    /* how far a marker sits down in the cup: resting, hovered, picked */
+    --mk-rest: 22px;
+    --mk-hover: 14px;
+    --mk-on: 0px;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: var(--body);
+    font-size: 13px;
+    color: var(--ink);
+    background: var(--bg);
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input { font: inherit; color: inherit; }
+  button, summary, label { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  :focus-visible { outline: 3px solid var(--cobalt); outline-offset: 2px; }
+  kbd {
+    font: 700 11px/1 var(--display);
+    min-width: 22px; height: 22px; padding: 0 5px;
+    display: inline-grid; place-items: center; flex: none;
+    border: var(--o); border-radius: 7px; background: var(--paper); color: var(--ink);
+    box-shadow: 0 2px 0 var(--ink);
+  }
+
+  .stage { position: absolute; inset: 0; }
+  .sb-cursor svg { stroke: var(--ink); stroke-width: 1.6; }
+  .sb-cursor span {
+    left: 16px; top: 16px;
+    font: 700 12px/1 var(--display); color: var(--ink); background: var(--c);
+    padding: 4px 9px 5px; border: var(--o); border-radius: 4px 11px 11px 11px; box-shadow: var(--sh-1);
+  }
+  .sb-cursor:nth-child(2) span { color: #fff; }
+  .sb-text-input { font-family: var(--body); }
+
+  .chrome { position: absolute; z-index: 10; animation: pop 0.42s var(--spring) both; }
+  @keyframes pop { from { opacity: 0; transform: translateY(10px) scale(0.97); } }
+
+  /* chunky buttons that float on the canvas */
+  .cb {
+    position: relative; width: 44px; height: 44px; padding: 0; display: inline-grid; place-items: center; flex: none;
+    border: var(--o); border-radius: 13px; background: var(--paper); color: var(--ink); box-shadow: var(--sh-2);
+    transition: translate 0.18s var(--spring), box-shadow 0.18s var(--spring), background 0.12s;
+  }
+  .cb:hover { translate: -1px -1px; box-shadow: var(--sh-3); }
+  .cb:active { translate: 2px 2px; box-shadow: 1px 1px 0 var(--ink); }
+  .cb[aria-pressed="true"] { background: var(--sun); }
+  .cb:disabled { translate: none; box-shadow: none; background: var(--well); color: var(--ink-3); cursor: default; }
+  .cb.sm { width: 40px; height: 40px; border-radius: 12px; }
+  .cb.sm svg.i { width: 20px; height: 20px; }
+
+  /* brand */
+  .brand {
+    top: 20px; left: 20px; display: flex; align-items: center; gap: 10px; padding: 8px 16px 8px 8px;
+    background: var(--paper); border: var(--o); border-radius: 16px; box-shadow: var(--sh-3);
+  }
+  .badge {
+    display: grid; place-items: center; width: 62px; height: 42px; margin: -4px 0 -4px -16px; rotate: -5deg;
+    background: var(--sun); border: var(--o); border-radius: 12px; box-shadow: var(--sh-1);
+    font: 800 12.5px/0.95 var(--display); letter-spacing: 0.03em; text-transform: uppercase; text-align: center;
+  }
+  .badge .short { display: none; }
+  .brand input {
+    display: block; width: 176px; padding: 0; border: 0; outline: 0; background: transparent;
+    font: 700 17px/1.2 var(--display); letter-spacing: -0.015em; color: var(--ink); text-overflow: ellipsis;
+  }
+  .brand input:focus-visible { box-shadow: 0 2px 0 var(--cobalt); }
+  .meta { margin-top: 2px; display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--ink-3); }
+  .meta i { width: 8px; height: 8px; border-radius: 50%; background: var(--mint); }
+
+  /* presence, export, invite */
+  .top { top: 20px; right: 20px; z-index: 30; display: flex; align-items: center; gap: 10px; animation-delay: 0.04s; }
+  .pop { position: relative; }
+  .pop > summary { list-style: none; }
+  .pop > summary::-webkit-details-marker { display: none; }
+  .faces { display: flex; align-items: center; padding: 4px; border-radius: 15px; }
+  .face {
+    width: 36px; height: 36px; margin-left: -8px; display: grid; place-items: center;
+    border: var(--o); border-radius: 11px; background: var(--c); color: var(--ink);
+    font: 800 14px/1 var(--display); rotate: var(--tilt, 0deg);
+    transition: rotate 0.2s var(--spring), translate 0.2s var(--spring);
+  }
+  .face:first-child { margin-left: 0; }
+  .face.light { color: #fff; }
+  .faces .face:nth-child(1) { --tilt: -5deg; }
+  .faces .face:nth-child(2) { --tilt: 4deg; }
+  .faces .face:nth-child(3) { --tilt: -3deg; }
+  .faces .face:nth-child(4) { --tilt: 5deg; }
+  .faces:hover .face, .pop[open] > .faces .face { rotate: 0deg; }
+  .faces:hover .face:nth-child(n + 2), .pop[open] > .faces .face:nth-child(n + 2) { translate: 0 -2px; }
+  .sheet {
+    position: absolute; top: calc(100% + 12px); right: 0; z-index: 40; width: 272px; padding: 14px;
+    background: var(--paper); border: var(--o); border-radius: 16px; box-shadow: var(--sh-3);
+    animation: pop 0.22s var(--spring) both;
+  }
+  .sheet h3 { margin: 0 0 10px; font: 800 16px/1.2 var(--display); letter-spacing: -0.01em; }
+  .person { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-size: 14px; font-weight: 600; }
+  .person .face { margin: 0; width: 30px; height: 30px; border-radius: 9px; font-size: 12px; flex: none; }
+  .person small {
+    margin-left: auto; padding: 3px 8px; border-radius: 99px; background: var(--well); color: var(--ink-2); font-size: 11.5px; font-weight: 600;
+  }
+  .person input {
+    flex: 1; min-width: 0; height: 34px; padding: 0 10px; border: var(--o); border-radius: var(--r-s); background: var(--paper); outline: 0; font-weight: 600;
+  }
+  .person input:focus-visible { box-shadow: var(--sh-1); border-color: var(--cobalt); }
+  .chips { display: flex; gap: 8px; padding: 8px 0 4px 40px; }
+  .chips button { width: 22px; height: 22px; padding: 0; border: var(--o); border-radius: 7px; background: var(--c); transition: translate 0.18s var(--spring), box-shadow 0.18s var(--spring); }
+  .chips button[aria-pressed="true"] { translate: -2px -2px; box-shadow: var(--sh-1); }
+  .rule { height: 2px; margin: 10px 0 6px; border-radius: 2px; background: var(--ink); opacity: 0.12; }
+  .menu { width: 232px; padding: 6px; }
+  .menu button {
+    width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 0; border-radius: var(--r-s); background: transparent;
+    text-align: left; font-size: 14px; font-weight: 600;
+  }
+  .menu button:hover { background: var(--well); }
+  .menu button[aria-pressed="true"] { background: var(--sun); }
+  .menu button kbd { margin-left: auto; }
+  .menu .only-m { display: none; }
+  .invite {
+    height: 44px; padding: 0 18px 0 14px; display: inline-flex; align-items: center; gap: 8px;
+    border: var(--o); border-radius: 13px; background: var(--tomato); color: var(--ink); box-shadow: var(--sh-3);
+    font: 800 15px/1 var(--display); letter-spacing: -0.005em;
+    transition: translate 0.18s var(--spring), box-shadow 0.18s var(--spring);
+  }
+  .invite:hover { translate: -1px -1px; box-shadow: 5px 5px 0 var(--ink); }
+  .invite:active { translate: 2px 2px; box-shadow: var(--sh-1); }
+  .invite svg.i { width: 19px; height: 19px; }
+
+  /* history + zoom: second row under the header, bottom corners on wide screens */
+  .hist { top: 92px; left: 20px; display: flex; flex-direction: row-reverse; align-items: center; gap: 10px; animation-delay: 0.08s; }
+  .hist .row { display: flex; gap: 6px; }
+  .hist .lab {
+    max-width: 168px; height: 26px; padding: 0 10px; display: flex; align-items: center;
+    border: var(--o); border-radius: 9px; background: var(--paper);
+    font-size: 12.5px; font-weight: 600; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .hist .lab span { overflow: hidden; text-overflow: ellipsis; }
+  .zoomc { top: 92px; right: 20px; display: flex; align-items: center; gap: 6px; animation-delay: 0.08s; }
+  .zoomc .row { display: flex; gap: 6px; }
+  .pill { display: flex; height: 44px; border: var(--o); border-radius: 13px; background: var(--paper); box-shadow: var(--sh-2); overflow: hidden; }
+  .pill button { width: 38px; padding: 0; border: 0; background: transparent; display: grid; place-items: center; transition: background 0.12s; }
+  .pill button + button { border-left: var(--o); }
+  .pill button:hover { background: var(--well); }
+  .pill button:active { background: var(--sun); }
+  .pill button:focus-visible { outline-offset: -4px; }
+  .pill .pct { width: 56px; font: 700 13px/1 var(--display); font-variant-numeric: tabular-nums; }
+  .pill svg.i { width: 18px; height: 18px; }
+  @media (min-width: 1420px) {
+    .hist { top: auto; bottom: 20px; flex-direction: column; align-items: flex-start; gap: 8px; }
+    .hist .lab { max-width: 160px; }
+    .zoomc { top: auto; bottom: 20px; flex-direction: column; align-items: flex-end; gap: 8px; }
+  }
+
+  /* the tray */
+  .tray {
+    position: absolute; z-index: 10; left: 50%; bottom: 20px; translate: -50% 0;
+    display: flex; align-items: flex-end; padding: 12px;
+    background: var(--paper); border: var(--o); border-radius: var(--r-l); box-shadow: var(--sh-3);
+    animation: trayIn 0.5s var(--spring) 0.1s both;
+  }
+  @keyframes trayIn { from { opacity: 0; transform: translateY(28px); } }
+  .rest { display: contents; }
+  .group { display: flex; align-items: flex-end; gap: var(--gap); }
+  .sep { flex: none; width: 2px; align-self: stretch; margin: 4px 7px; border-radius: 2px; background: var(--ink); opacity: 0.12; }
+  .tile {
+    position: relative; flex: none; width: var(--tile); height: var(--tile); padding: 0; display: grid; place-items: center;
+    border: var(--o); border-radius: var(--r-m); background: var(--paper); color: var(--ink);
+    transition: translate 0.2s var(--spring), box-shadow 0.2s var(--spring), background 0.12s;
+  }
+  .tile:hover { translate: -1px -1px; box-shadow: 1px 1px 0 var(--ink); }
+  .tile[aria-pressed="true"] { background: var(--sun); translate: -3px -3px; box-shadow: var(--sh-2); }
+  .tile:active { translate: 0 0; box-shadow: none; }
+  .tile .k { position: absolute; right: 5px; bottom: 3px; font: 700 10px/1 var(--display); color: var(--ink-3); }
+  .tile[aria-pressed="true"] .k { color: var(--ink); }
+  .tile[data-tool] svg.i { translate: -2px -2px; }
+  .tools .tile:nth-child(3) { margin-right: 6px; }
+  .tools .tile:nth-child(7) { margin-right: 6px; }
+
+  /* markers stand in a cup; the cup front hides their barrels */
+  .pens { position: relative; flex: none; display: flex; align-items: flex-end; gap: 6px; height: var(--tile); padding: 0 8px; clip-path: inset(-64px 0 0 0); }
+  .marker {
+    position: relative; z-index: 1; flex: none; display: block; width: var(--mk); height: 74px; padding: 0; border: 0; background: none;
+    translate: 0 var(--mk-rest); transition: translate 0.22s var(--spring);
+  }
+  .marker:hover { translate: 0 var(--mk-hover); }
+  .marker[aria-pressed="true"], .marker[data-on="true"] { translate: 0 var(--mk-on); }
+  .marker[aria-pressed="true"]:hover, .marker[data-on="true"]:hover { translate: 0 calc(var(--mk-on) - 3px); }
+  .marker:focus-visible { outline: none; }
+  .marker:focus-visible .cap, .marker:has(input:focus-visible) .cap { outline: 3px solid var(--cobalt); outline-offset: 2px; }
+  .marker .cap { position: absolute; inset: 0 0 auto 0; height: 28px; background: var(--c); border: var(--o); border-radius: 9px 9px 3px 3px; }
+  .marker .cap::after { content: ""; position: absolute; left: 4px; top: 4px; width: 3px; height: 11px; border-radius: 2px; background: rgba(255, 255, 255, 0.6); }
+  .marker .neck { position: absolute; top: 28px; left: 3px; right: 3px; height: 4px; background: var(--ink); }
+  .marker .barrel { position: absolute; top: 32px; left: 1px; right: 1px; bottom: 0; background: var(--paper); border: var(--o); border-top: 0; }
+  .marker .barrel::before { content: ""; position: absolute; left: 0; right: 0; top: 3px; height: 6px; background: var(--c); border-block: var(--o); }
+  .marker.custom .cap { background: conic-gradient(from 200deg, #ff5a4e, #f2a900, #1fb58f, #12a5b8, #3d5afe, #8e4fe0, #ff7fbf, #ff5a4e); }
+  .marker.custom .barrel::before { background: var(--sb-color, var(--ink)); }
+  .marker.custom input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+  .cup {
+    position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; height: 22px; padding: 0 9px 1px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; pointer-events: none;
+    background: var(--well); border: var(--o); border-radius: 6px 6px 12px 12px;
+    font: 700 10.5px/1 var(--display); letter-spacing: 0.07em; text-transform: uppercase; color: var(--ink-2); white-space: nowrap;
+  }
+  .cup .now { display: flex; align-items: center; gap: 6px; color: var(--ink); min-width: 0; }
+  .cup .now i { flex: none; width: 10px; height: 10px; border: 1.5px solid var(--ink); border-radius: 50%; background: var(--sb-color, var(--ink)); }
+
+  .nib { width: 38px; }
+  .nib svg { width: 28px; height: 22px; fill: none; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }
+  .nib .case { stroke: var(--ink); stroke-width: calc(var(--w) + 1.4px); }
+  .nib .dye { stroke: var(--sb-color, var(--ink)); stroke-width: var(--w); }
+  .extras { align-items: stretch; gap: 8px; }
+  .sw3d { width: 50px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; }
+  .sw3d span { font: 800 10.5px/1 var(--display); letter-spacing: 0.07em; text-transform: uppercase; padding-top: 3px; }
+  .switch {
+    position: relative; width: 48px; height: 28px; padding: 0; border: var(--o); border-radius: 14px; background: var(--well);
+    transition: background 0.16s;
+  }
+  .switch::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border: var(--o); border-radius: 50%; background: var(--paper);
+    box-shadow: 1px 1px 0 var(--ink); transition: translate 0.22s var(--spring);
+  }
+  .switch[aria-pressed="true"] { background: var(--mint); }
+  .switch[aria-pressed="true"]::after { translate: 20px 0; }
+
+  /* one speech bubble does every hint in the interface */
+  .bubble {
+    position: fixed; z-index: 60; top: 0; left: 0; pointer-events: none; white-space: nowrap;
+    display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 13px 0 8px;
+    background: var(--paper); border: var(--o); border-radius: 12px; box-shadow: var(--sh-2);
+    font-size: 13px; font-weight: 500; color: var(--ink-2);
+    opacity: 0; transition: translate 0.22s var(--spring);
+  }
+  .bubble.ready { opacity: 1; }
+  .bubble b { font: 700 14px/1 var(--display); color: var(--ink); letter-spacing: -0.005em; }
+  .bubble kbd[hidden] + b { margin-left: 5px; }
+  .bubble::after {
+    content: ""; position: absolute; left: var(--tail, 50%); bottom: -7px; width: 10px; height: 10px; margin-left: -5px; rotate: 45deg;
+    background: var(--paper); border-right: var(--o); border-bottom: var(--o);
+  }
+  .bubble[data-side="below"]::after { bottom: auto; top: -7px; border: 0; border-left: var(--o); border-top: var(--o); }
+
+  .toasts { position: absolute; z-index: 50; left: 50%; top: 26px; translate: -50% 0; display: grid; gap: 8px; justify-items: center; pointer-events: none; }
+  .sb-toast {
+    padding: 10px 16px; border-radius: 12px; background: var(--ink); color: #fff; font: 700 13.5px/1 var(--display); letter-spacing: 0.005em;
+    box-shadow: 3px 3px 0 var(--sun); animation: pop 0.25s var(--spring) both; transition: opacity 0.25s;
+  }
+  .sb-toast[data-leaving] { opacity: 0; }
+
+  .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+  @media (max-width: 1100px) {
+    .tray { flex-wrap: wrap; justify-content: center; row-gap: 12px; width: 624px; max-width: calc(100% - 40px); }
+    .tray > .sep { display: none; }
+    .rest { display: flex; align-items: flex-end; justify-content: center; order: -1; width: 100%; }
+  }
+  @media (max-width: 720px) {
+    :root { --gap: 4px; --mk-rest: 26px; --mk-hover: 26px; --mk-on: 8px; }
+    .brand { top: 12px; left: 12px; padding: 5px 12px 5px 6px; gap: 8px; border-radius: 14px; box-shadow: var(--sh-2); }
+    .badge { width: 36px; height: 34px; margin: -2px 0 -2px -10px; font-size: 13px; border-radius: 10px; }
+    .badge .long { display: none; }
+    .badge .short { display: inline; }
+    .brand input { width: 112px; font-size: 15px; }
+    .meta span { display: none; }
+    .top { top: 12px; right: 12px; gap: 6px; }
+    .faces { padding: 2px; }
+    .face { width: 32px; height: 32px; margin-left: -10px; border-radius: 10px; font-size: 13px; }
+    .faces .face:nth-child(n + 4) { display: none; }
+    .top > .pop:nth-of-type(2) > summary { width: 40px; height: 40px; box-shadow: var(--sh-1); }
+    .invite { width: 40px; height: 40px; padding: 0; justify-content: center; box-shadow: var(--sh-1); }
+    .invite span { display: none; }
+    .sheet { position: fixed; top: 64px; right: 12px; max-width: calc(100vw - 24px); }
+    .menu .only-m { display: flex; }
+    .hist { top: 68px; left: 12px; gap: 8px; }
+    .hist .lab { max-width: 132px; }
+    .zoomc { top: 68px; right: 12px; }
+    .zoomc .row { display: none; }
+    .cb { width: 40px; height: 40px; border-radius: 12px; box-shadow: var(--sh-1); }
+    .cb svg.i { width: 20px; height: 20px; }
+    .pill { height: 40px; border-radius: 12px; box-shadow: var(--sh-1); }
+    .pill button { width: 34px; }
+    .pill .pct { width: 50px; }
+    .tray { left: 12px; right: 12px; bottom: 12px; translate: none; width: auto; max-width: none; padding: 10px; row-gap: 10px; border-radius: 18px; box-shadow: var(--sh-2); }
+    .rest {
+      justify-content: flex-start; overflow-x: auto; scrollbar-width: none; padding: 22px 12px 0 0; margin: -8px -10px 0 0; width: calc(100% + 10px);
+      mask-image: linear-gradient(90deg, #000 calc(100% - 30px), transparent);
+    }
+    .rest::-webkit-scrollbar { display: none; }
+    .tools { width: 100%; }
+    .tools .tile { flex: 1; min-width: 0; width: auto; height: 42px; border-radius: 12px; margin-right: 0 !important; }
+    .tools .tile .k { display: none; }
+    .tools .tile svg.i { width: 20px; height: 20px; translate: none; }
+    .tile[aria-pressed="true"] { translate: -2px -2px; box-shadow: var(--sh-1); }
+    .bubble { transition: opacity 0.2s; }
+    .bubble.ready.idle { opacity: 0; }
+    .bubble.ready.idle.flash { opacity: 1; }
+    .bubble span { display: none; }
+    .toasts { top: 120px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition-duration: 0s !important; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-select" viewBox="0 0 20 20"><path d="M4.5 3.5l4.6 12 1.8-4.9 4.9-1.8z" /></symbol>
+    <symbol id="i-pen" viewBox="0 0 20 20"><path d="M3.5 16.5l1-3.8 8.9-8.9a1.6 1.6 0 0 1 2.3 0l.5.5a1.6 1.6 0 0 1 0 2.3l-8.9 8.9z" /><path d="M11.8 5.4l2.8 2.8" /></symbol>
+    <symbol id="i-eraser" viewBox="0 0 20 20"><path d="M9 16.5h7.5" /><path d="M3.6 11.6l7.3-7.3a1.5 1.5 0 0 1 2.1 0l3 3a1.5 1.5 0 0 1 0 2.1l-7.1 7.1H6.4l-2.8-2.8a1.5 1.5 0 0 1 0-2.1z" /><path d="M7.3 7.9l5 5" /></symbol>
+    <symbol id="i-line" viewBox="0 0 20 20"><path d="M4 16L16 4" /></symbol>
+    <symbol id="i-rect" viewBox="0 0 20 20"><rect x="3.5" y="4.5" width="13" height="11" rx="1.5" /></symbol>
+    <symbol id="i-ellipse" viewBox="0 0 20 20"><ellipse cx="10" cy="10" rx="6.8" ry="5.6" /></symbol>
+    <symbol id="i-arrow" viewBox="0 0 20 20"><path d="M4.5 15.5l11-11" /><path d="M9 4.5h6.5V11" /></symbol>
+    <symbol id="i-text" viewBox="0 0 20 20"><path d="M4.5 6.5v-2h11v2" /><path d="M10 4.5v11" /><path d="M8 15.5h4" /></symbol>
+    <symbol id="i-undo" viewBox="0 0 20 20"><path d="M7.5 4.5L4 8l3.5 3.5" /><path d="M4 8h7.5a4.25 4.25 0 0 1 0 8.5H9" /></symbol>
+    <symbol id="i-redo" viewBox="0 0 20 20"><path d="M12.5 4.5L16 8l-3.5 3.5" /><path d="M16 8H8.5a4.25 4.25 0 0 0 0 8.5H11" /></symbol>
+    <symbol id="i-image" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="2" /><circle cx="7.2" cy="8" r="1.3" /><path d="M3.5 14.2l3.8-3.6 3 2.7 2.5-2.2 3.7 3.4" /></symbol>
+    <symbol id="i-export" viewBox="0 0 20 20"><path d="M10 3.5v9" /><path d="M6.5 9l3.5 3.5L13.5 9" /><path d="M4 16h12" /></symbol>
+    <symbol id="i-link" viewBox="0 0 20 20"><path d="M8.6 11.4a3 3 0 0 0 4.2 0l2.6-2.6a3 3 0 0 0-4.2-4.2l-.9.9" /><path d="M11.4 8.6a3 3 0 0 0-4.2 0l-2.6 2.6a3 3 0 0 0 4.2 4.2l.9-.9" /></symbol>
+    <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4.5v11M4.5 10h11" /></symbol>
+    <symbol id="i-minus" viewBox="0 0 20 20"><path d="M4.5 10h11" /></symbol>
+    <symbol id="i-fit" viewBox="0 0 20 20"><path d="M4 7.5V4h3.5M16 7.5V4h-3.5M4 12.5V16h3.5M16 12.5V16h-3.5" /></symbol>
+    <symbol id="i-grid" viewBox="0 0 20 20"><circle cx="5.5" cy="5.5" r="0.8" /><circle cx="10" cy="5.5" r="0.8" /><circle cx="14.5" cy="5.5" r="0.8" /><circle cx="5.5" cy="10" r="0.8" /><circle cx="10" cy="10" r="0.8" /><circle cx="14.5" cy="10" r="0.8" /><circle cx="5.5" cy="14.5" r="0.8" /><circle cx="10" cy="14.5" r="0.8" /><circle cx="14.5" cy="14.5" r="0.8" /></symbol>
+  </defs>
+</svg>
+
+<div class="stage">
+  <canvas data-sb-canvas aria-label="Board canvas"></canvas>
+  <div data-sb-cursors></div>
+</div>
+
+<header class="chrome brand">
+  <span class="badge" aria-hidden="true"><span class="long">Studio<br />Board</span><span class="short">SB</span></span>
+  <div>
+    <input value="Pricing review" aria-label="Board name" spellcheck="false" />
+    <div class="meta"><i></i>Saved<span>&middot; <b data-bind="objects" style="font-weight:600">9</b> objects</span></div>
+  </div>
+</header>
+
+<div class="chrome top">
+  <details class="pop">
+    <summary class="faces" aria-label="People on this board, 4 online" data-tip="4 people here|Tap for names">
+      <span class="face" style="--c:var(--me)" data-me-face>Y</span>
+      <span class="face" style="--c:#ff7fbf">M</span>
+      <span class="face light" style="--c:#3d5afe">R</span>
+      <span class="face" style="--c:#1fb58f">J</span>
+    </summary>
+    <div class="sheet">
+      <h3>Who's here</h3>
+      <div class="person"><span class="face" style="--c:var(--me)" data-me-face>Y</span><input data-name-input value="You" maxlength="80" aria-label="Your name" /></div>
+      <div class="chips" role="group" aria-label="Your colour">
+        <button style="--c:#ff5a4e" aria-pressed="true" aria-label="Tomato"></button>
+        <button style="--c:#ffc93c" aria-pressed="false" aria-label="Sunflower"></button>
+        <button style="--c:#12a5b8" aria-pressed="false" aria-label="Lagoon"></button>
+        <button style="--c:#b48cf2" aria-pressed="false" aria-label="Lilac"></button>
+        <button style="--c:#ffa24a" aria-pressed="false" aria-label="Tangerine"></button>
+      </div>
+      <div class="rule"></div>
+      <div class="person"><span class="face" style="--c:#ff7fbf">M</span>Maya<small>annotating</small></div>
+      <div class="person"><span class="face light" style="--c:#3d5afe">R</span>Ravi<small>viewing</small></div>
+      <div class="person"><span class="face" style="--c:#1fb58f">J</span>Jun<small>drawing</small></div>
+    </div>
+  </details>
+  <details class="pop">
+    <summary class="cb" aria-label="Export and board options" data-tip="Export|Save the board as a PNG"><svg class="i"><use href="#i-export" /></svg></summary>
+    <div class="sheet menu">
+      <button data-action="export"><svg class="i"><use href="#i-export" /></svg>Export PNG<kbd>Ctrl S</kbd></button>
+      <button data-action="export-grid"><svg class="i"><use href="#i-grid" /></svg>Export PNG with grid</button>
+      <button class="only-m" data-action="toggle-grid"><svg class="i"><use href="#i-grid" /></svg>Show dot grid</button>
+      <button class="only-m" data-action="zoom-fit"><svg class="i"><use href="#i-fit" /></svg>Fit board to screen</button>
+    </div>
+  </details>
+  <button class="invite" data-action="share" aria-label="Invite: copy board link" data-tip="Invite|Copies the board link"><svg class="i"><use href="#i-link" /></svg><span>Invite</span></button>
+</div>
+
+<div class="chrome hist">
+  <div class="lab"><span data-bind="undo-label" aria-live="polite">Undo</span></div>
+  <div class="row">
+    <button class="cb" data-action="undo" aria-label="Undo" data-tip="Undo|Shared with everyone" data-key="Ctrl Z"><svg class="i"><use href="#i-undo" /></svg></button>
+    <button class="cb" data-action="redo" aria-label="Redo" data-tip="Redo|Shared with everyone" data-key="Ctrl Shift Z"><svg class="i"><use href="#i-redo" /></svg></button>
+  </div>
+  <span class="vh" data-bind="redo-label"></span>
+</div>
+
+<div class="chrome zoomc">
+  <div class="row">
+    <button class="cb sm" data-action="toggle-grid" aria-label="Toggle dot grid" data-tip="Dot grid|Show or hide"><svg class="i"><use href="#i-grid" /></svg></button>
+    <button class="cb sm" data-action="zoom-fit" aria-label="Fit board to screen" data-tip="Fit board" data-key="F"><svg class="i"><use href="#i-fit" /></svg></button>
+  </div>
+  <div class="pill" role="group" aria-label="Zoom">
+    <button data-action="zoom-out" aria-label="Zoom out" data-tip="Zoom out" data-key="-"><svg class="i"><use href="#i-minus" /></svg></button>
+    <button class="pct" data-action="zoom-reset" data-bind="zoom" aria-label="Reset zoom" data-tip="Back to 100%" data-key="0">100%</button>
+    <button data-action="zoom-in" aria-label="Zoom in" data-tip="Zoom in" data-key="+"><svg class="i"><use href="#i-plus" /></svg></button>
+  </div>
+</div>
+
+<div class="tray" role="toolbar" aria-label="Drawing tray">
+  <div class="group tools" role="group" aria-label="Tools">
+    <button class="tile" data-tool="select" aria-label="Select"><svg class="i"><use href="#i-select" /></svg><span class="k" aria-hidden="true">V</span></button>
+    <button class="tile" data-tool="pen" aria-label="Pen"><svg class="i"><use href="#i-pen" /></svg><span class="k" aria-hidden="true">P</span></button>
+    <button class="tile" data-tool="eraser" aria-label="Eraser"><svg class="i"><use href="#i-eraser" /></svg><span class="k" aria-hidden="true">E</span></button>
+    <button class="tile" data-tool="line" aria-label="Line"><svg class="i"><use href="#i-line" /></svg><span class="k" aria-hidden="true">L</span></button>
+    <button class="tile" data-tool="arrow" aria-label="Arrow"><svg class="i"><use href="#i-arrow" /></svg><span class="k" aria-hidden="true">A</span></button>
+    <button class="tile" data-tool="rect" aria-label="Rectangle"><svg class="i"><use href="#i-rect" /></svg><span class="k" aria-hidden="true">R</span></button>
+    <button class="tile" data-tool="ellipse" aria-label="Ellipse"><svg class="i"><use href="#i-ellipse" /></svg><span class="k" aria-hidden="true">O</span></button>
+    <button class="tile" data-tool="text" aria-label="Text"><svg class="i"><use href="#i-text" /></svg><span class="k" aria-hidden="true">T</span></button>
+  </div>
+  <div class="sep"></div>
+  <div class="rest">
+    <div class="pens" role="group" aria-label="Ink colour">
+      <button class="marker" data-color="#17151F" style="--c:#17151f" aria-label="Ink black" data-tip="Ink|Pick up a marker" data-key="1"><span class="cap"></span><span class="neck"></span><span class="barrel"></span></button>
+      <button class="marker" data-color="#FF5A4E" style="--c:#ff5a4e" aria-label="Tomato" data-tip="Tomato|Pick up a marker" data-key="2"><span class="cap"></span><span class="neck"></span><span class="barrel"></span></button>
+      <button class="marker" data-color="#3D5AFE" style="--c:#3d5afe" aria-label="Cobalt" data-tip="Cobalt|Pick up a marker" data-key="3"><span class="cap"></span><span class="neck"></span><span class="barrel"></span></button>
+      <button class="marker" data-color="#1FB58F" style="--c:#1fb58f" aria-label="Mint" data-tip="Mint|Pick up a marker" data-key="4"><span class="cap"></span><span class="neck"></span><span class="barrel"></span></button>
+      <button class="marker" data-color="#F2A900" style="--c:#f2a900" aria-label="Sunflower" data-tip="Sunflower|Pick up a marker" data-key="5"><span class="cap"></span><span class="neck"></span><span class="barrel"></span></button>
+      <button class="marker" data-color="#8E4FE0" style="--c:#8e4fe0" aria-label="Grape" data-tip="Grape|Pick up a marker" data-key="6"><span class="cap"></span><span class="neck"></span><span class="barrel"></span></button>
+      <button class="marker" data-color="#FF7FBF" style="--c:#ff7fbf" aria-label="Bubblegum" data-tip="Bubblegum|Pick up a marker" data-key="7"><span class="cap"></span><span class="neck"></span><span class="barrel"></span></button>
+      <button class="marker" data-color="#12A5B8" style="--c:#12a5b8" aria-label="Lagoon" data-tip="Lagoon|Pick up a marker" data-key="8"><span class="cap"></span><span class="neck"></span><span class="barrel"></span></button>
+      <label class="marker custom" data-tip="Custom|Mix any colour"><span class="cap"></span><span class="neck"></span><span class="barrel"></span><input type="color" data-color-input value="#17151f" aria-label="Custom ink colour" /></label>
+      <div class="cup" aria-hidden="true"><span class="now"><i></i><span data-ink-name>Ink</span></span><span>Keys 1-8</span></div>
+    </div>
+    <div class="sep"></div>
+    <div class="group nibs" role="group" aria-label="Stroke size">
+      <button class="tile nib" data-width="1.5" style="--w:1.5px" aria-label="Fine stroke" data-tip="Fine|Stroke size" data-key="[ ]"><svg viewBox="0 0 28 22" aria-hidden="true"><path class="case" d="M4 15c2.500-10 6.500-10 9.500-4s7.500 6 10.500-4" /><path class="dye" d="M4 15c2.500-10 6.500-10 9.500-4s7.500 6 10.500-4" /></svg></button>
+      <button class="tile nib" data-width="2.5" style="--w:2.5px" aria-label="Medium stroke" data-tip="Medium|Stroke size" data-key="[ ]"><svg viewBox="0 0 28 22" aria-hidden="true"><path class="case" d="M4 15c2.500-10 6.500-10 9.500-4s7.500 6 10.500-4" /><path class="dye" d="M4 15c2.500-10 6.500-10 9.500-4s7.500 6 10.500-4" /></svg></button>
+      <button class="tile nib" data-width="4" style="--w:4px" aria-label="Bold stroke" data-tip="Bold|Stroke size" data-key="[ ]"><svg viewBox="0 0 28 22" aria-hidden="true"><path class="case" d="M4 15c2.500-10 6.500-10 9.500-4s7.500 6 10.500-4" /><path class="dye" d="M4 15c2.500-10 6.500-10 9.500-4s7.500 6 10.500-4" /></svg></button>
+      <button class="tile nib" data-width="7" style="--w:7px" aria-label="Chunky stroke" data-tip="Chunky|Stroke size" data-key="[ ]"><svg viewBox="0 0 28 22" aria-hidden="true"><path class="case" d="M4 15c2.500-10 6.500-10 9.500-4s7.500 6 10.500-4" /><path class="dye" d="M4 15c2.500-10 6.500-10 9.500-4s7.500 6 10.500-4" /></svg></button>
+    </div>
+    <div class="sep"></div>
+    <div class="group extras">
+      <button class="tile" data-action="upload" aria-label="Add image" data-tip="Add image|Or drop one on the board"><svg class="i"><use href="#i-image" /></svg></button>
+      <div class="sw3d">
+        <span id="l3d">Auto 3D</span>
+        <button class="switch" data-action="toggle-3d" aria-labelledby="l3d" data-tip="Auto 3D|Drawn shapes become 3D"></button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="bubble" aria-hidden="true"><kbd></kbd><b></b><span></span></div>
+<div class="toasts" data-sb-toasts></div>
+
+<script>
+  // The header grows a second row below 1420px, and the tray grows one below 1100px.
+  const fitPad = () =>
+    window.innerWidth >= 1420
+      ? { top: 104, right: 80, bottom: 176, left: 80 }
+      : window.innerWidth > 1100
+        ? { top: 164, right: 64, bottom: 176, left: 64 }
+        : { top: 164, right: 40, bottom: 238, left: 40 };
+  window.SB_CONFIG = {
+    ink: "#17151F",
+    palette: ["#17151F", "#FF5A4E", "#3D5AFE", "#1FB58F", "#F2A900", "#8E4FE0", "#FF7FBF", "#12A5B8"],
+    grid: "dots",
+    gridColor: "rgba(23,21,31,0.17)",
+    gridMajor: "rgba(23,21,31,0.34)",
+    selection: "#3D5AFE",
+    canvasBg: "#F1F0F8",
+    textFont: '"Figtree", system-ui, sans-serif',
+    me: { name: "You", color: "#FF5A4E" },
+    peers: [{ name: "Maya", color: "#FF7FBF" }, { name: "Ravi", color: "#3D5AFE" }, { name: "Jun", color: "#1FB58F" }],
+    fitPadding: fitPad(),
+    fitPaddingCompact: { top: 124, right: 16, bottom: 196, left: 16 },
+  };
+</script>
+<script src="./engine.js"></script>
+<script>
+  const $ = (selector) => document.querySelector(selector);
+  const $$ = (selector) => document.querySelectorAll(selector);
+
+  // Popovers close when attention moves elsewhere.
+  document.addEventListener("pointerdown", (event) => {
+    for (const pop of $$("details.pop[open]")) if (!pop.contains(event.target)) pop.open = false;
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") for (const pop of $$("details.pop[open]")) pop.open = false;
+  });
+  for (const item of $$(".menu button")) item.addEventListener("click", () => { item.closest("details").open = false; });
+
+  // Your sticker follows your name and colour.
+  $("[data-name-input]").addEventListener("input", (event) => {
+    for (const face of $$("[data-me-face]")) face.textContent = (event.target.value.trim()[0] || "Y").toUpperCase();
+  });
+  for (const chip of $$(".chips button")) {
+    chip.addEventListener("click", () => {
+      for (const other of $$(".chips button")) other.setAttribute("aria-pressed", String(other === chip));
+      document.documentElement.style.setProperty("--me", chip.style.getPropertyValue("--c"));
+    });
+  }
+
+  // Tool tiles take their hint and key from the engine so the two never drift apart.
+  for (const tool of SB.TOOLS) {
+    const tile = $(`.tile[data-tool="${tool.id}"]`);
+    tile.dataset.tip = `${tool.label}|${tool.hint}`;
+    tile.dataset.key = tool.key;
+  }
+
+  const inkNames = Object.fromEntries([...$$(".marker[data-color]")].map((el) => [el.dataset.color.toLowerCase(), el.dataset.tip.split("|")[0]]));
+  const tray = $(".tray");
+  const bubble = $(".bubble");
+  const [bubbleKey, bubbleTitle, bubbleText] = bubble.children;
+  let hovered = null;
+  let flashTimer = 0;
+
+  // One bubble: it rests on the active tool and visits whatever is hovered or focused.
+  const placeBubble = () => {
+    if (hovered && !document.contains(hovered)) hovered = null;
+    const el = hovered || $('.tools [aria-pressed="true"]');
+    if (!el) return;
+    let [title, text = ""] = (el.dataset.tip || "").split("|");
+    if (el.dataset.action === "undo" || el.dataset.action === "redo") {
+      title = $(`[data-bind="${el.dataset.action}-label"]`).textContent || title;
+    }
+    bubbleTitle.textContent = title;
+    bubbleText.textContent = text;
+    bubbleText.hidden = !text;
+    bubbleKey.textContent = el.dataset.key || "";
+    bubbleKey.hidden = !el.dataset.key;
+    bubble.classList.toggle("idle", !hovered);
+
+    const rect = el.getBoundingClientRect();
+    const trayRect = tray.getBoundingClientRect();
+    const inTray = tray.contains(el);
+    const below = !inTray && rect.top < window.innerHeight / 2;
+    bubble.dataset.side = below ? "below" : "above";
+    const width = bubble.offsetWidth;
+    const height = bubble.offsetHeight;
+    const centre = rect.left + rect.width / 2;
+    // Tray hints stay over the tray so they never land on the corner controls.
+    const min = inTray ? Math.max(12, trayRect.left) : 12;
+    const max = Math.max(min, (inTray ? Math.min(window.innerWidth - 12, trayRect.right) : window.innerWidth - 12) - width);
+    const x = Math.max(min, Math.min(max, centre - width / 2));
+    const y = below ? rect.bottom + 14 : (inTray ? trayRect.top - 24 : rect.top - 14) - height;
+    bubble.style.translate = `${Math.round(x)}px ${Math.round(y)}px`;
+    bubble.style.setProperty("--tail", `${Math.max(18, Math.min(width - 18, centre - x))}px`);
+  };
+
+  document.addEventListener("pointerover", (event) => {
+    if (event.pointerType === "touch") return;
+    const el = event.target.closest?.("[data-tip]") || null;
+    if (el === hovered) return;
+    hovered = el;
+    placeBubble();
+  });
+  document.addEventListener("focusin", (event) => {
+    const el = event.target.closest?.("[data-tip]");
+    if (el && event.target.matches(":focus-visible")) { hovered = el; placeBubble(); }
+  });
+  document.addEventListener("focusout", () => { if (hovered) { hovered = null; placeBubble(); } });
+  document.documentElement.addEventListener("pointerleave", () => { if (hovered) { hovered = null; placeBubble(); } });
+  window.addEventListener("resize", () => {
+    Object.assign(SB.config.fitPadding, fitPad());
+    placeBubble();
+  });
+
+  let last = "";
+  SB.on((state) => {
+    const key = `${state.tool}|${state.color}|${state.ptr}|${state.history.length}`;
+    if (key === last) return;
+    const toolChanged = last && last.split("|")[0] !== state.tool;
+    last = key;
+    const custom = !SB.config.palette.some((c) => c.toLowerCase() === state.color.toLowerCase());
+    $(".marker.custom").dataset.on = String(custom);
+    $("[data-ink-name]").textContent = custom ? "Custom" : inkNames[state.color.toLowerCase()];
+    placeBubble();
+    if (toolChanged) {
+      // On touch layouts the hint only appears for a moment after switching tools.
+      bubble.classList.add("flash");
+      window.clearTimeout(flashTimer);
+      flashTimer = window.setTimeout(() => bubble.classList.remove("flash"), 1800);
+    }
+  });
+
+  // The tray animates in and fonts change widths, so settle the bubble once both are done.
+  const settle = () => { placeBubble(); bubble.classList.add("ready"); };
+  tray.addEventListener("animationend", settle, { once: true });
+  window.setTimeout(settle, 700);
+  if (document.fonts?.ready) document.fonts.ready.then(placeBubble);
+</script>
+</body>
+</html>

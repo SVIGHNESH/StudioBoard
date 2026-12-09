@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Studio Board - interface directions</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+  :root { --bg: #ecebe6; --ink: #16150f; --mute: #5f5d54; --line: rgba(22, 21, 15, 0.14); --card: #f7f6f2; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 "Familjen Grotesk", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  main { max-width: 1320px; margin: 0 auto; padding: 56px 32px 96px; }
+  header { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 24px; padding-bottom: 28px; border-bottom: 1px solid var(--ink); }
+  h1 { margin: 0; font-size: clamp(34px, 5vw, 64px); line-height: 0.98; letter-spacing: -0.035em; font-weight: 600; max-width: 14ch; }
+  header p { margin: 0; max-width: 40ch; color: var(--mute); }
+  .mono { font: 500 11px/1.4 "JetBrains Mono", monospace; letter-spacing: 0.06em; text-transform: uppercase; }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 40px 32px; margin-top: 40px; }
+  .grid article:first-child { grid-column: 1 / -1; }
+  article a { display: block; color: inherit; text-decoration: none; }
+  .frame { position: relative; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 10px; background: var(--card); box-shadow: 0 0 0 1px var(--line), 0 24px 48px -28px rgba(22, 21, 15, 0.45); transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.25s; container-type: inline-size; }
+  .frame iframe { position: absolute; top: 0; left: 0; width: 1440px; height: 900px; border: 0; transform-origin: 0 0; transform: scale(calc(100cqw / 1440px)); pointer-events: none; }
+  article a:hover .frame, article a:focus-visible .frame { transform: translateY(-4px); box-shadow: 0 0 0 1px var(--ink), 0 32px 56px -28px rgba(22, 21, 15, 0.55); }
+  article a:focus-visible { outline: 2px solid var(--ink); outline-offset: 6px; border-radius: 12px; }
+  .cap { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 16px; align-items: baseline; padding-top: 16px; }
+  .cap .n { color: var(--mute); }
+  .cap h2 { margin: 0; font-size: 24px; letter-spacing: -0.02em; font-weight: 600; }
+  .cap .open { color: var(--mute); }
+  article a:hover .open { color: var(--ink); }
+  .cap p { grid-column: 2 / -1; margin: 0; color: var(--mute); max-width: 62ch; }
+  .cap ul { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+  .cap li { padding: 3px 8px; border: 1px solid var(--line); border-radius: 99px; }
+  footer { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--mute); display: flex; flex-wrap: wrap; gap: 8px 28px; }
+  @media (max-width: 860px) { main { padding: 32px 16px 64px; } header { grid-template-columns: 1fr; } .grid { grid-template-columns: 1fr; gap: 32px; } }
+  @media (prefers-reduced-motion: reduce) { .frame { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Five ways Studio Board could feel</h1>
+    <p>Each one is a working board, not a picture. Draw, undo, zoom and press the shortcut keys. They share one engine and one review scene, so only the interface differs.</p>
+  </header>
+
+  <section class="grid">
+    <article>
+      <a href="./01-atelier.html">
+        <div class="frame"><iframe src="./01-atelier.html" title="Atelier preview" loading="lazy" tabindex="-1" aria-hidden="true"></iframe></div>
+        <div class="cap">
+          <span class="mono n">01</span><h2>Atelier</h2><span class="mono open">Open &rarr;</span>
+          <p>Warm paper and a calm set of floating cards. Tools on a left rail, ink and stroke in one bar that also explains the active tool. The closest to what ships today.</p>
+          <ul class="mono"><li>Light</li><li>Fraunces + Hanken Grotesk</li><li>Left rail</li><li>Lowest risk</li></ul>
+        </div>
+      </a>
+    </article>
+    <article>
+      <a href="./02-blueprint.html">
+        <div class="frame"><iframe src="./02-blueprint.html" title="Blueprint preview" loading="lazy" tabindex="-1" aria-hidden="true"></iframe></div>
+        <div class="cap">
+          <span class="mono n">02</span><h2>Blueprint</h2><span class="mono open">Open &rarr;</span>
+          <p>A drafting instrument. Docked frame, live rulers, coordinate readout, a status line, and tools labelled by their shortcut key.</p>
+          <ul class="mono"><li>Dark</li><li>Martian Mono + Archivo</li><li>Docked frame</li><li>Precision work</li></ul>
+        </div>
+      </a>
+    </article>
+    <article>
+      <a href="./03-quiet.html">
+        <div class="frame"><iframe src="./03-quiet.html" title="Quiet preview" loading="lazy" tabindex="-1" aria-hidden="true"></iframe></div>
+        <div class="cap">
+          <span class="mono n">03</span><h2>Quiet</h2><span class="mono open">Open &rarr;</span>
+          <p>Almost no interface. One island of tools, a command palette on Ctrl K for everything else, and chrome that fades while you draw.</p>
+          <ul class="mono"><li>Light</li><li>Instrument Serif + Sans</li><li>Command first</li><li>Keyboard people</li></ul>
+        </div>
+      </a>
+    </article>
+    <article>
+      <a href="./04-marker-tray.html">
+        <div class="frame"><iframe src="./04-marker-tray.html" title="Marker Tray preview" loading="lazy" tabindex="-1" aria-hidden="true"></iframe></div>
+        <div class="cap">
+          <span class="mono n">04</span><h2>Marker Tray</h2><span class="mono open">Open &rarr;</span>
+          <p>Tactile and friendly. You choose a colour by picking up a marker, tools are chunky tiles, and one speech bubble explains whatever you point at.</p>
+          <ul class="mono"><li>Light</li><li>Bricolage Grotesque + Figtree</li><li>Bottom tray</li><li>Teaching, workshops</li></ul>
+        </div>
+      </a>
+    </article>
+    <article>
+      <a href="./05-timeline.html">
+        <div class="frame"><iframe src="./05-timeline.html" title="Timeline preview" loading="lazy" tabindex="-1" aria-hidden="true"></iframe></div>
+        <div class="cap">
+          <span class="mono n">05</span><h2>Timeline</h2><span class="mono open">Open &rarr;</span>
+          <p>A review workstation built around the shared history. Every change is a block coloured by its author, and you can scrub the whole board back and forth.</p>
+          <ul class="mono"><li>Dark</li><li>Schibsted Grotesk + JetBrains Mono</li><li>Inspector + history dock</li><li>Design review</li></ul>
+        </div>
+      </a>
+    </article>
+  </section>
+
+  <footer class="mono">
+    <span>V P E L R O A T pick tools</span><span>1 to 8 pick ink</span><span>[ ] stroke width</span><span>Ctrl Z / Ctrl Shift Z shared undo</span><span>Space drag to pan</span><span>Ctrl wheel to zoom</span><span>F fit</span>
+  </footer>
+</main>
+</body>
+</html>
