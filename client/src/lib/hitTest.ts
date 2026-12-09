@@ -1,83 +1,76 @@
-import type { Primitive, TextPrimitive } from "shared/primitives";
+import type { Primitive } from "shared/primitives";
+import { distanceToSegment, getBounds } from "./geometry";
 
-export const hitTestText = (primitive: TextPrimitive, x: number, y: number) => {
-  return (
-    x >= primitive.x &&
-    x <= primitive.x + primitive.width &&
-    y >= primitive.y &&
-    y <= primitive.y + primitive.height
-  );
+// Maps a point into the unrotated frame of a box centred on (cx, cy).
+const unrotate = (x: number, y: number, cx: number, cy: number, rotation: number) => {
+  if (!rotation) return { x, y };
+  const cos = Math.cos(-rotation);
+  const sin = Math.sin(-rotation);
+  const dx = x - cx;
+  const dy = y - cy;
+  return { x: dx * cos - dy * sin + cx, y: dx * sin + dy * cos + cy };
 };
 
-export const hitTestPrimitive = (primitive: Primitive, x: number, y: number) => {
-  if (primitive.type === "text") {
-    const rotation = primitive.rotation ?? 0;
-    const cx = primitive.x + primitive.width / 2;
-    const cy = primitive.y + primitive.height / 2;
-    const cos = Math.cos(-rotation);
-    const sin = Math.sin(-rotation);
-    const dx = x - cx;
-    const dy = y - cy;
-    const localX = dx * cos - dy * sin + cx;
-    const localY = dx * sin + dy * cos + cy;
-    return hitTestText(primitive, localX, localY);
+/**
+ * `slop` is how far from a thin shape, in board units, a pointer still counts
+ * as on it. Pass a value that shrinks as the view zooms in so the target stays
+ * the same size on screen.
+ */
+export const hitTestPrimitive = (primitive: Primitive, x: number, y: number, slop = 6) => {
+  const bounds = getBounds(primitive);
+  if (x < bounds.minX - slop || x > bounds.maxX + slop || y < bounds.minY - slop || y > bounds.maxY + slop) {
+    return false;
   }
-  if (primitive.type === "rect") {
-    const rotation = primitive.rotation ?? 0;
-    const cx = primitive.x + primitive.width / 2;
-    const cy = primitive.y + primitive.height / 2;
-    const cos = Math.cos(-rotation);
-    const sin = Math.sin(-rotation);
-    const dx = x - cx;
-    const dy = y - cy;
-    const localX = dx * cos - dy * sin + cx;
-    const localY = dx * sin + dy * cos + cy;
-    return localX >= primitive.x && localX <= primitive.x + primitive.width && localY >= primitive.y && localY <= primitive.y + primitive.height;
+  switch (primitive.type) {
+    case "text":
+    case "rect":
+    case "image": {
+      const local = unrotate(
+        x,
+        y,
+        primitive.x + primitive.width / 2,
+        primitive.y + primitive.height / 2,
+        primitive.rotation ?? 0
+      );
+      return (
+        local.x >= primitive.x &&
+        local.x <= primitive.x + primitive.width &&
+        local.y >= primitive.y &&
+        local.y <= primitive.y + primitive.height
+      );
+    }
+    case "ellipse": {
+      const local = unrotate(x, y, primitive.cx, primitive.cy, primitive.rotation ?? 0);
+      const rx = Math.max(primitive.rx, slop);
+      const ry = Math.max(primitive.ry, slop);
+      const nx = (local.x - primitive.cx) / rx;
+      const ny = (local.y - primitive.cy) / ry;
+      return nx * nx + ny * ny <= 1;
+    }
+    case "shape3d":
+      return true;
+    case "line":
+    case "arrow":
+      return distanceToSegment(x, y, primitive.start, primitive.end) <= Math.max(slop, primitive.width / 2);
+    case "pen":
+    case "eraser": {
+      const { points } = primitive;
+      const px = x - (primitive.x ?? 0);
+      const py = y - (primitive.y ?? 0);
+      const reach = Math.max(slop, primitive.width);
+      if (points.length === 1) return Math.hypot(px - points[0].x, py - points[0].y) <= reach;
+      for (let i = 1; i < points.length; i += 1) {
+        if (distanceToSegment(px, py, points[i - 1], points[i]) <= reach) return true;
+      }
+      return false;
+    }
   }
-  if (primitive.type === "image") {
-    const rotation = primitive.rotation ?? 0;
-    const cx = primitive.x + primitive.width / 2;
-    const cy = primitive.y + primitive.height / 2;
-    const cos = Math.cos(-rotation);
-    const sin = Math.sin(-rotation);
-    const dx = x - cx;
-    const dy = y - cy;
-    const localX = dx * cos - dy * sin + cx;
-    const localY = dx * sin + dy * cos + cy;
-    return localX >= primitive.x && localX <= primitive.x + primitive.width && localY >= primitive.y && localY <= primitive.y + primitive.height;
+};
+
+/** The topmost primitive under the point, if any. */
+export const hitTestTopmost = (primitives: Primitive[], x: number, y: number, slop = 6) => {
+  for (let i = primitives.length - 1; i >= 0; i -= 1) {
+    if (hitTestPrimitive(primitives[i], x, y, slop)) return primitives[i];
   }
-  if (primitive.type === "ellipse") {
-    const rotation = primitive.rotation ?? 0;
-    const cos = Math.cos(-rotation);
-    const sin = Math.sin(-rotation);
-    const dx = x - primitive.cx;
-    const dy = y - primitive.cy;
-    const localX = (dx * cos - dy * sin) / primitive.rx;
-    const localY = (dx * sin + dy * cos) / primitive.ry;
-    return localX * localX + localY * localY <= 1;
-  }
-  if (primitive.type === "shape3d") {
-    const halfX = primitive.size.x / 2;
-    const halfY = primitive.size.y / 2;
-    return (
-      x >= primitive.position.x - halfX &&
-      x <= primitive.position.x + halfX &&
-      y >= primitive.position.y - halfY &&
-      y <= primitive.position.y + halfY
-    );
-  }
-  if (primitive.type === "line" || primitive.type === "arrow") {
-    const distance = Math.abs(
-      (primitive.end.y - primitive.start.y) * x -
-        (primitive.end.x - primitive.start.x) * y +
-        primitive.end.x * primitive.start.y -
-        primitive.end.y * primitive.start.x
-    );
-    const length = Math.hypot(primitive.end.y - primitive.start.y, primitive.end.x - primitive.start.x);
-    return distance / length < 6;
-  }
-  if (primitive.type === "pen" || primitive.type === "eraser") {
-    return primitive.points.some((point) => Math.hypot(point.x - x, point.y - y) < primitive.width * 2);
-  }
-  return false;
+  return null;
 };

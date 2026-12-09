@@ -2,20 +2,22 @@ import { useEffect, useRef, useState } from "react";
 import type { TextPrimitive } from "shared/primitives";
 import styles from "./TextEditor.module.css";
 import { useDebouncedValue } from "../../hooks/useDebouncedValue";
+import { TEXT_LINE_HEIGHT, TEXT_PADDING_X, TEXT_PADDING_Y } from "../../lib/geometry";
+import { useViewStore } from "../../stores/viewStore";
 
 type TextEditorProps = {
   primitive: TextPrimitive;
-  isSelected: boolean;
-  transform: { scale: number; offsetX: number; offsetY: number };
+  /** A step while editing. `onCommit` ends the edit. */
   onChange: (id: string, changes: Partial<TextPrimitive>) => void;
   onCommit: (id: string) => void;
 };
 
-export const TextEditor = ({ primitive, isSelected, transform, onChange, onCommit }: TextEditorProps) => {
+export const TextEditor = ({ primitive, onChange, onCommit }: TextEditorProps) => {
+  const transform = useViewStore((state) => state.transform);
   const [draft, setValue] = useState(primitive.text);
   const [isEditing, setIsEditing] = useState(false);
   const value = isEditing ? draft : primitive.text;
-  const debouncedValue = useDebouncedValue(value, 250);
+  const debouncedValue = useDebouncedValue(value, 120);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const latestValueRef = useRef(value);
@@ -52,15 +54,13 @@ export const TextEditor = ({ primitive, isSelected, transform, onChange, onCommi
   }, [debouncedValue, isEditing, onChange, primitive.id, primitive.text]);
 
   useEffect(() => {
-    if (!isSelected) return;
     const frame = window.requestAnimationFrame(() => {
       textareaRef.current?.focus();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [isSelected]);
+  }, []);
 
   const handleBlur = () => {
-    if (!isSelected) return;
     setIsEditing(false);
     committedRef.current = true;
     if (value !== primitive.text) {
@@ -70,12 +70,16 @@ export const TextEditor = ({ primitive, isSelected, transform, onChange, onCommi
   };
 
   useEffect(() => {
+    // React runs this effect inside the pointerdown that placed the text, so that
+    // same event would reach the listener below and close the editor at once.
+    const openedAt = performance.now();
     const handlePointerDown = (event: PointerEvent) => {
+      if (event.timeStamp <= openedAt) return;
       const target = event.target as Node | null;
       if (!target || wrapperRef.current?.contains(target)) {
         return;
       }
-      if (!isSelected || committedRef.current) {
+      if (committedRef.current) {
         return;
       }
       const nextValue = latestValueRef.current;
@@ -92,7 +96,7 @@ export const TextEditor = ({ primitive, isSelected, transform, onChange, onCommi
     return () => {
       window.removeEventListener("pointerdown", handlePointerDown, false);
     };
-  }, [isSelected]);
+  }, []);
 
   const handleResize = (event: React.PointerEvent<HTMLDivElement>, corner: string) => {
     event.stopPropagation();
@@ -151,13 +155,7 @@ export const TextEditor = ({ primitive, isSelected, transform, onChange, onCommi
         ref={textareaRef}
         className={styles.textarea}
         value={value}
-        onChange={(event) => {
-          setValue(event.target.value);
-          onChange(primitive.id, {
-            width: Math.max(120, primitive.width),
-            height: Math.max(40, primitive.height),
-          });
-        }}
+        onChange={(event) => setValue(event.target.value)}
         onInput={handleInput}
         maxLength={32768}
         onFocus={() => {
@@ -165,23 +163,24 @@ export const TextEditor = ({ primitive, isSelected, transform, onChange, onCommi
           setIsEditing(true);
         }}
         onBlur={handleBlur}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") handleBlur();
+        }}
         onMouseDown={(event) => event.stopPropagation()}
         style={{
           fontSize: `${primitive.fontSize * scale}px`,
+          lineHeight: TEXT_LINE_HEIGHT,
+          padding: `${TEXT_PADDING_Y * scale}px ${TEXT_PADDING_X * scale}px`,
           fontFamily: primitive.fontFamily,
           color: primitive.color,
           textAlign: primitive.align,
         }}
       />
-      {isSelected && (
-        <>
-          <div className={styles.selection} />
-          <div className={styles.handle} data-corner="top-left" onPointerDown={(event) => handleResize(event, "top-left")} />
-          <div className={styles.handle} data-corner="top-right" onPointerDown={(event) => handleResize(event, "top-right")} />
-          <div className={styles.handle} data-corner="bottom-left" onPointerDown={(event) => handleResize(event, "bottom-left")} />
-          <div className={styles.handle} data-corner="bottom-right" onPointerDown={(event) => handleResize(event, "bottom-right")} />
-        </>
-      )}
+      <div className={styles.selection} />
+      <div className={styles.handle} data-corner="top-left" onPointerDown={(event) => handleResize(event, "top-left")} />
+      <div className={styles.handle} data-corner="top-right" onPointerDown={(event) => handleResize(event, "top-right")} />
+      <div className={styles.handle} data-corner="bottom-left" onPointerDown={(event) => handleResize(event, "bottom-left")} />
+      <div className={styles.handle} data-corner="bottom-right" onPointerDown={(event) => handleResize(event, "bottom-right")} />
     </div>
   );
 };

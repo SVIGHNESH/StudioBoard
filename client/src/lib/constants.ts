@@ -1,6 +1,7 @@
 export const SOCKET_EVENTS = {
   JOIN: "join",
   BOARD_SYNC: "board:sync",
+  BOARD_TITLE: "board:title",
   PRIMITIVE_CREATE: "primitive:create",
   PRIMITIVE_CREATED: "primitive:created",
   PRIMITIVE_UPDATE: "primitive:update",
@@ -9,6 +10,7 @@ export const SOCKET_EVENTS = {
   PRIMITIVE_DELETED: "primitive:deleted",
   CURSOR_MOVE: "cursor:move",
   CURSOR_MOVED: "cursor:moved",
+  DRAFT: "draft",
   USER_RENAME: "user:rename",
   USER_UPDATE: "user:update",
   USER_UPDATED: "user:updated",

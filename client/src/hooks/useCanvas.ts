@@ -1,121 +1,372 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { Primitive, Shape3DPrimitive, StrokePrimitive, TextPrimitive } from "shared/primitives";
-import { renderScene } from "../lib/render";
-import { hitTestPrimitive } from "../lib/hitTest";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { Primitive, TextPrimitive } from "shared/primitives";
+import { detectShape3d } from "../lib/detectShape3d";
+import { roundPoint, simplifyPoints } from "../lib/geometry";
+import { isTyping } from "../lib/keyboard";
+import { hitTestTopmost } from "../lib/hitTest";
+import { SceneRenderer } from "../lib/sceneRenderer";
+import { createId } from "../lib/uuid";
 import { useBoardStore } from "../stores/boardStore";
 import { useToolStore } from "../stores/toolStore";
+import { useUIStore } from "../stores/uiStore";
 import { useUserStore } from "../stores/userStore";
-import { createId } from "../lib/uuid";
-import { useResizeObserver } from "./useResizeObserver";
-import { useThrottle } from "./useThrottle";
-
-type Transform = {
-  scale: number;
-  offsetX: number;
-  offsetY: number;
-};
-
-const defaultTransform: Transform = {
-  scale: 1,
-  offsetX: 0,
-  offsetY: 0,
-};
+import { clampScale, useViewStore, zoomAt } from "../stores/viewStore";
 
 type UseCanvasProps = {
   onCreatePrimitive: (primitive: Primitive) => void;
-  onUpdatePrimitive: (id: string, changes: Partial<Primitive>) => void;
+  /** `transient` marks a step inside a gesture. A final call without it closes the gesture. */
+  onUpdatePrimitive: (id: string, changes: Partial<Primitive>, transient?: boolean) => void;
   onDeletePrimitive: (id: string) => void;
   onCursorMove: (x: number, y: number) => void;
+  onDraft: (draft: Primitive) => void;
+  onDraftEnd: (id: string, committed: boolean) => void;
 };
 
-export const useCanvas = ({ onCreatePrimitive, onUpdatePrimitive, onDeletePrimitive, onCursorMove }: UseCanvasProps) => {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const { primitives } = useBoardStore();
-  const { activeTool, strokeColor, strokeWidth, auto3dEnabled } = useToolStore();
-  const { sessionId } = useUserStore();
-  const [transform, setTransform] = useState<Transform>(defaultTransform);
-  const [isPanning, setIsPanning] = useState(false);
-  const [isDrawing, setIsDrawing] = useState(false);
-  const [draftPrimitive, setDraftPrimitive] = useState<Primitive | null>(null);
-  const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
-  const [dragTextId, setDragTextId] = useState<string | null>(null);
-  const [dragOffset, setDragOffset] = useState<{ x: number; y: number } | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [lastEraseId, setLastEraseId] = useState<string | null>(null);
-  const lastPointer = useRef<{ x: number; y: number } | null>(null);
-  const activePointers = useRef(new Map<number, { x: number; y: number }>());
-  const pinchState = useRef<{
-    startDistance: number;
-    startScale: number;
-    startOffsetX: number;
-    startOffsetY: number;
-    startMidpoint: { x: number; y: number };
-  } | null>(null);
+type Gesture =
+  | { kind: "pan"; x: number; y: number }
+  | { kind: "pinch"; distance: number; scale: number; offsetX: number; offsetY: number; midX: number; midY: number }
+  | { kind: "draw"; draft: Primitive; originX: number; originY: number }
+  | { kind: "drag"; base: Primitive; startX: number; startY: number; moved: boolean }
+  | { kind: "erase" };
 
-  const toCanvasPoint = (clientX: number, clientY: number) => {
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return { x: 0, y: 0 };
-    const x = (clientX - rect.left - transform.offsetX) / transform.scale;
-    const y = (clientY - rect.top - transform.offsetY) / transform.scale;
-    return { x, y };
+const CURSOR_INTERVAL_MS = 33;
+// Distances below are in screen pixels and are divided by the zoom to get board units.
+const HIT_SLOP = 6;
+const MIN_POINT_SPACING = 1.2;
+const SIMPLIFY_TOLERANCE = 0.35;
+// A stroke this long is committed and continued as a new one, well inside the server's limit.
+const MAX_DRAFT_POINTS = 4000;
+
+export const TEXT_FONT = '"Geist", system-ui, sans-serif';
+
+// The chrome steps back while someone draws. Set on the body directly so no component re-renders.
+const setDrawing = (drawing: boolean) => {
+  if (drawing) document.body.dataset.drawing = "true";
+  else delete document.body.dataset.drawing;
+};
+
+const isDegenerate = (primitive: Primitive) => {
+  if (primitive.type === "rect") return primitive.width < 1 && primitive.height < 1;
+  if (primitive.type === "ellipse") return primitive.rx < 1 && primitive.ry < 1;
+  if (primitive.type === "line" || primitive.type === "arrow") {
+    return Math.hypot(primitive.end.x - primitive.start.x, primitive.end.y - primitive.start.y) < 1;
+  }
+  return false;
+};
+
+// Where a dragged primitive sits after moving (dx, dy) from where the drag began.
+const movedBy = (base: Primitive, dx: number, dy: number): Partial<Primitive> => {
+  switch (base.type) {
+    case "text":
+    case "rect":
+    case "image":
+      return { x: base.x + dx, y: base.y + dy };
+    case "ellipse":
+      return { cx: base.cx + dx, cy: base.cy + dy };
+    case "line":
+    case "arrow":
+      return {
+        start: { x: base.start.x + dx, y: base.start.y + dy },
+        end: { x: base.end.x + dx, y: base.end.y + dy },
+      };
+    case "shape3d":
+      return { position: { ...base.position, x: base.position.x + dx, y: base.position.y + dy } };
+    case "pen":
+    case "eraser":
+      return { x: (base.x ?? 0) + dx, y: (base.y ?? 0) + dy };
+  }
+};
+
+/**
+ * Pointer input for the board. Everything that changes while the pointer moves
+ * lives in refs and goes straight to the renderer or the stores, so a stroke,
+ * a drag, a pan or a zoom never re-renders React.
+ */
+export const useCanvas = ({
+  onCreatePrimitive,
+  onUpdatePrimitive,
+  onDeletePrimitive,
+  onCursorMove,
+  onDraft,
+  onDraftEnd,
+}: UseCanvasProps) => {
+  const sceneRef = useRef<HTMLCanvasElement | null>(null);
+  const inputRef = useRef<HTMLCanvasElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const rendererRef = useRef<SceneRenderer | null>(null);
+  const originRef = useRef({ left: 0, top: 0 });
+  const gestureRef = useRef<Gesture | null>(null);
+  const touchesRef = useRef(new Map<number, { x: number; y: number }>());
+  const cursorRef = useRef({ x: 0, y: 0, timer: 0, sentAt: 0, send: onCursorMove });
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
+  // New text stays local until it has content, so an abandoned box never reaches the board or its undo history.
+  const draftTextsRef = useRef(new Map<string, TextPrimitive>());
+  const [draftText, setDraftText] = useState<TextPrimitive | null>(null);
+  // Held Space turns any drag into a pan.
+  const spaceRef = useRef(false);
+
+  useEffect(() => {
+    cursorRef.current.send = onCursorMove;
+  }, [onCursorMove]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    const scene = sceneRef.current;
+    const input = inputRef.current;
+    if (!container || !scene || !input) return;
+
+    const renderer = new SceneRenderer(scene, input);
+    rendererRef.current = renderer;
+
+    const measure = () => {
+      const rect = container.getBoundingClientRect();
+      originRef.current = { left: rect.left, top: rect.top };
+      renderer.resize(rect.width, rect.height);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    measure();
+
+    // React registers wheel listeners as passive, which cannot stop the page from zooming on a pinch.
+    // Scrolling pans; with Ctrl or Cmd held it zooms. A trackpad pinch arrives as a Ctrl scroll.
+    const handleWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const { transform, setTransform } = useViewStore.getState();
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 40 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? 800 : 1;
+      if (event.ctrlKey || event.metaKey) {
+        // A trackpad pinch sends small steps; a mouse notch sends ~100. Cap it so one notch is about 1.35x.
+        const delta = Math.max(-30, Math.min(30, event.deltaY * unit));
+        const factor = Math.exp(-delta * 0.01);
+        const { left, top } = originRef.current;
+        setTransform(zoomAt(transform, transform.scale * factor, event.clientX - left, event.clientY - top));
+        return;
+      }
+      // A mouse wheel with Shift scrolls sideways.
+      const dx = (event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX) * unit;
+      const dy = (event.shiftKey && !event.deltaX ? 0 : event.deltaY) * unit;
+      setTransform({ scale: transform.scale, offsetX: transform.offsetX - dx, offsetY: transform.offsetY - dy });
+    };
+    input.addEventListener("wheel", handleWheel, { passive: false });
+
+    const cursor = cursorRef.current;
+    return () => {
+      observer.disconnect();
+      input.removeEventListener("wheel", handleWheel);
+      window.clearTimeout(cursor.timer);
+      cursor.timer = 0;
+      renderer.dispose();
+      rendererRef.current = null;
+    };
+  }, []);
+
+  // Text that is open in the editor is painted by the editor, not the canvas.
+  useLayoutEffect(() => {
+    rendererRef.current?.setHiddenId(selectedTextId);
+  }, [selectedTextId]);
+
+  // Keys that act on the board itself: Space to pan, Delete to remove the selection, Escape to let go of it.
+  useEffect(() => {
+    const input = inputRef.current;
+    const blocked = (event: KeyboardEvent) =>
+      isTyping(event.target) || useUIStore.getState().overlay !== null || event.metaKey || event.ctrlKey || event.altKey;
+    const releaseSpace = () => {
+      if (!spaceRef.current) return;
+      spaceRef.current = false;
+      if (input && gestureRef.current?.kind !== "pan") input.style.cursor = "";
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (blocked(event)) return;
+      if (event.key === " ") {
+        // Space still presses a control reached by keyboard.
+        const target = event.target;
+        if (target instanceof Element && target.matches("button, summary, a, [role='button']") && target.matches(":focus-visible")) return;
+        event.preventDefault();
+        if (event.repeat || spaceRef.current) return;
+        spaceRef.current = true;
+        if (input && !gestureRef.current) input.style.cursor = "grab";
+        return;
+      }
+      if (event.key === "Delete" || event.key === "Backspace") {
+        if (!selectedId || gestureRef.current) return;
+        event.preventDefault();
+        onDeletePrimitive(selectedId);
+        setSelectedId(null);
+        setSelectedTextId(null);
+      } else if (event.key === "Escape" && selectedId && !gestureRef.current) {
+        setSelectedId(null);
+      }
+    };
+    const handleKeyUp = (event: KeyboardEvent) => {
+      if (event.key === " ") releaseSpace();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keyup", handleKeyUp);
+    window.addEventListener("blur", releaseSpace);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keyup", handleKeyUp);
+      window.removeEventListener("blur", releaseSpace);
+    };
+  }, [selectedId, onDeletePrimitive]);
+
+  // A selection that someone else removed, or that undo took away, lets go.
+  useEffect(() => {
+    if (!selectedId) return;
+    return useBoardStore.subscribe((state) => {
+      if (!state.primitives.some((primitive) => primitive.id === selectedId)) setSelectedId(null);
+    });
+  }, [selectedId]);
+
+  const toBoard = (clientX: number, clientY: number) => {
+    const { scale, offsetX, offsetY } = useViewStore.getState().transform;
+    const { left, top } = originRef.current;
+    return { x: (clientX - left - offsetX) / scale, y: (clientY - top - offsetY) / scale };
   };
 
-  const redraw = useCallback(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const pixelRatio = window.devicePixelRatio || 1;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    const primitivesForRender = selectedTextId
-      ? primitives.filter((primitive) => !(primitive.type === "text" && primitive.id === selectedTextId))
-      : primitives;
-    renderScene(ctx, primitivesForRender, transform, pixelRatio);
-    if (draftPrimitive && draftPrimitive.type !== "text") {
-      renderScene(ctx, [draftPrimitive], transform, pixelRatio);
+  const sendCursor = (x: number, y: number) => {
+    const cursor = cursorRef.current;
+    cursor.x = x;
+    cursor.y = y;
+    if (cursor.timer) return;
+    const wait = Math.max(0, CURSOR_INTERVAL_MS - (performance.now() - cursor.sentAt));
+    cursor.timer = window.setTimeout(() => {
+      cursor.timer = 0;
+      cursor.sentAt = performance.now();
+      cursor.send(cursor.x, cursor.y);
+    }, wait);
+  };
+
+  const startDraft = (draft: Primitive, originX: number, originY: number) => {
+    gestureRef.current = { kind: "draw", draft, originX, originY };
+    setDrawing(true);
+    rendererRef.current?.setDraft(draft);
+    onDraft(draft);
+  };
+
+  const cancelDraft = useCallback(() => {
+    const gesture = gestureRef.current;
+    if (gesture?.kind !== "draw") return;
+    gestureRef.current = null;
+    setDrawing(false);
+    rendererRef.current?.setDraft(null);
+    onDraftEnd(gesture.draft.id, false);
+  }, [onDraftEnd]);
+
+  /** Applies an edit to text that is still a draft. Returns false if `id` is not one. */
+  const changeDraftText = useCallback(
+    (id: string, changes: Partial<TextPrimitive>) => {
+      const current = draftTextsRef.current.get(id);
+      if (!current) return false;
+      const next = { ...current, ...changes };
+      draftTextsRef.current.set(id, next);
+      setDraftText((shown) => (shown?.id === id ? next : shown));
+      onDraft(next);
+      return true;
+    },
+    [onDraft]
+  );
+
+  /** Puts draft text on the board, or drops it if it is empty. Returns false if `id` is not a draft. */
+  const commitDraftText = useCallback(
+    (id: string) => {
+      const draft = draftTextsRef.current.get(id);
+      if (!draft) return false;
+      draftTextsRef.current.delete(id);
+      setDraftText((shown) => (shown?.id === id ? null : shown));
+      const keep = draft.text.trim() !== "";
+      if (keep) onCreatePrimitive(draft);
+      onDraftEnd(id, keep);
+      return true;
+    },
+    [onCreatePrimitive, onDraftEnd]
+  );
+
+  const commitDraft = (draft: Primitive) => {
+    rendererRef.current?.setDraft(null);
+    if (isDegenerate(draft)) {
+      onDraftEnd(draft.id, false);
+      return;
     }
-  }, [primitives, transform, draftPrimitive, selectedTextId]);
+    let primitive: Primitive = { ...draft };
+    if (draft.type === "pen") {
+      const { auto3dEnabled, strokeColor } = useToolStore.getState();
+      const shape = auto3dEnabled ? detectShape3d(draft, strokeColor, draft.createdBy) : null;
+      const tolerance = SIMPLIFY_TOLERANCE / useViewStore.getState().transform.scale;
+      primitive = shape ?? { ...draft, points: simplifyPoints(draft.points, tolerance) };
+    }
+    onCreatePrimitive(primitive);
+    onDraftEnd(draft.id, true);
+  };
 
-  const handleResize = useCallback(() => {
-    const canvas = canvasRef.current;
-    const container = containerRef.current;
-    if (!canvas || !container) return;
-    const rect = container.getBoundingClientRect();
-    const pixelRatio = window.devicePixelRatio || 1;
-    canvas.width = rect.width * pixelRatio;
-    canvas.height = rect.height * pixelRatio;
-    redraw();
-  }, [redraw]);
+  const eraseAt = (x: number, y: number) => {
+    const slop = HIT_SLOP / useViewStore.getState().transform.scale;
+    const hit = hitTestTopmost(useBoardStore.getState().primitives, x, y, slop);
+    if (hit) onDeletePrimitive(hit.id);
+  };
 
-  useResizeObserver(containerRef, handleResize);
+  const extendDraft = (gesture: Extract<Gesture, { kind: "draw" }>, event: React.PointerEvent<HTMLCanvasElement>) => {
+    const { draft } = gesture;
+    const point = toBoard(event.clientX, event.clientY);
+    if (draft.type === "pen") {
+      // The browser folds several pointer samples into one event per frame. Use them all for a truer line.
+      const coalesced = event.nativeEvent.getCoalescedEvents?.() ?? [];
+      const samples = coalesced.length > 0 ? coalesced : [event.nativeEvent];
+      const spacing = MIN_POINT_SPACING / useViewStore.getState().transform.scale;
+      let last = draft.points[draft.points.length - 1];
+      for (const sample of samples) {
+        const next = toBoard(sample.clientX, sample.clientY);
+        if (Math.hypot(next.x - last.x, next.y - last.y) < spacing) continue;
+        last = roundPoint(next.x, next.y);
+        draft.points.push(last);
+      }
+      if (draft.points.length >= MAX_DRAFT_POINTS) {
+        commitDraft(draft);
+        startDraft({ ...draft, id: createId(), points: [last] }, last.x, last.y);
+        return;
+      }
+    } else if (draft.type === "line" || draft.type === "arrow") {
+      draft.end = roundPoint(point.x, point.y);
+    } else if (draft.type === "rect") {
+      const corner = roundPoint(point.x, point.y);
+      draft.x = Math.min(gesture.originX, corner.x);
+      draft.y = Math.min(gesture.originY, corner.y);
+      draft.width = Math.abs(corner.x - gesture.originX);
+      draft.height = Math.abs(corner.y - gesture.originY);
+    } else if (draft.type === "ellipse") {
+      const radius = roundPoint(Math.abs(point.x - draft.cx), Math.abs(point.y - draft.cy));
+      draft.rx = radius.x;
+      draft.ry = radius.y;
+    }
+    rendererRef.current?.setDraft(draft);
+    onDraft(draft);
+  };
 
-  useEffect(() => {
-    handleResize();
-  }, [handleResize]);
-
-  useEffect(() => {
-    redraw();
-  }, [redraw]);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const handleReload = () => redraw();
-    canvas.addEventListener("imagereload", handleReload as EventListener);
-    return () => {
-      canvas.removeEventListener("imagereload", handleReload as EventListener);
-    };
-  }, [redraw]);
+  const endGesture = (canvas: HTMLCanvasElement) => {
+    const gesture = gestureRef.current;
+    gestureRef.current = null;
+    setDrawing(false);
+    if (!gesture) return;
+    if (gesture.kind === "pan") {
+      canvas.style.cursor = spaceRef.current ? "grab" : "";
+    } else if (gesture.kind === "drag") {
+      canvas.style.cursor = "";
+      if (gesture.moved) onUpdatePrimitive(gesture.base.id, {}, false);
+    } else if (gesture.kind === "draw") {
+      commitDraft(gesture.draft);
+    }
+  };
 
   const handlePointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    if (activeTool === "text") {
+    const rect = event.currentTarget.getBoundingClientRect();
+    originRef.current = { left: rect.left, top: rect.top };
+    const { activeTool, strokeColor, strokeWidth } = useToolStore.getState();
+    const { sessionId } = useUserStore.getState();
+    const point = toBoard(event.clientX, event.clientY);
+
+    if (activeTool === "text" && !spaceRef.current) {
+      // Keep focus where it is. The event still reaches an open text editor, which commits itself.
       event.preventDefault();
-      event.stopPropagation();
-      const point = toCanvasPoint(event.clientX, event.clientY);
-      if (selectedTextId) {
-        setSelectedTextId(null);
-      }
       const primitive: TextPrimitive = {
         id: createId(),
         type: "text",
@@ -125,527 +376,159 @@ export const useCanvas = ({ onCreatePrimitive, onUpdatePrimitive, onDeletePrimit
         height: 40,
         text: "",
         fontSize: 18,
-        fontFamily: "IBM Plex Sans",
+        fontFamily: TEXT_FONT,
         color: strokeColor,
         align: "left",
         rotation: 0,
         createdBy: sessionId,
       };
-      onCreatePrimitive(primitive);
-      setSelectedTextId(primitive.id);
-      setDraftPrimitive(primitive);
-      setIsDrawing(false);
+      draftTextsRef.current.set(primitive.id, primitive);
+      setDraftText(primitive);
+      setSelectedTextId(null);
       return;
     }
+    if (event.button > 1) return;
     event.currentTarget.setPointerCapture(event.pointerId);
+
     if (event.pointerType === "touch") {
-      activePointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      if (activePointers.current.size === 2) {
-        const [p1, p2] = Array.from(activePointers.current.values());
-        const dx = p2.x - p1.x;
-        const dy = p2.y - p1.y;
-        pinchState.current = {
-          startDistance: Math.hypot(dx, dy),
-          startScale: transform.scale,
-          startOffsetX: transform.offsetX,
-          startOffsetY: transform.offsetY,
-          startMidpoint: { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 },
+      touchesRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (touchesRef.current.size === 2) {
+        cancelDraft();
+        endGesture(event.currentTarget);
+        const [first, second] = Array.from(touchesRef.current.values());
+        const { transform } = useViewStore.getState();
+        gestureRef.current = {
+          kind: "pinch",
+          distance: Math.hypot(second.x - first.x, second.y - first.y),
+          scale: transform.scale,
+          offsetX: transform.offsetX,
+          offsetY: transform.offsetY,
+          midX: (first.x + second.x) / 2,
+          midY: (first.y + second.y) / 2,
         };
-        setIsPanning(true);
-        setIsDrawing(false);
-        setDraftPrimitive(null);
         return;
       }
       if (activeTool === "select") {
-        setIsPanning(true);
-        lastPointer.current = { x: event.clientX, y: event.clientY };
+        gestureRef.current = { kind: "pan", x: event.clientX, y: event.clientY };
         return;
       }
     }
-    if (event.button === 1 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) {
-      setIsPanning(true);
-      lastPointer.current = { x: event.clientX, y: event.clientY };
+    if (spaceRef.current || event.button === 1 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) {
+      gestureRef.current = { kind: "pan", x: event.clientX, y: event.clientY };
+      event.currentTarget.style.cursor = "grabbing";
       return;
     }
-
-    const point = toCanvasPoint(event.clientX, event.clientY);
 
     if (selectedTextId && activeTool !== "select") {
       setSelectedTextId(null);
     }
 
     if (activeTool === "select") {
-      const hit = [...primitives].reverse().find((primitive) => hitTestPrimitive(primitive, point.x, point.y));
+      const slop = HIT_SLOP / useViewStore.getState().transform.scale;
+      const hit = hitTestTopmost(useBoardStore.getState().primitives, point.x, point.y, slop);
+      setSelectedId(hit ? hit.id : null);
+      setSelectedTextId(hit?.type === "text" ? hit.id : null);
       if (hit) {
-        setSelectedId(hit.id);
-        setSelectedTextId(hit.type === "text" ? hit.id : null);
-        setDragTextId(hit.id);
-        if (hit.type === "rect" || hit.type === "text" || hit.type === "image") {
-          setDragOffset({ x: point.x - hit.x, y: point.y - hit.y });
-        } else if (hit.type === "ellipse") {
-          setDragOffset({ x: point.x - hit.cx, y: point.y - hit.cy });
-        } else if (hit.type === "shape3d") {
-          setDragOffset({ x: point.x - hit.position.x, y: point.y - hit.position.y });
-        } else if (hit.type === "line" || hit.type === "arrow") {
-          setDragOffset({ x: point.x - hit.start.x, y: point.y - hit.start.y });
-        } else {
-          const origin = hit.points[0];
-          setDragOffset({ x: point.x - origin.x, y: point.y - origin.y });
-        }
+        gestureRef.current = { kind: "drag", base: hit, startX: point.x, startY: point.y, moved: false };
         event.currentTarget.style.cursor = "grabbing";
-      } else {
-        setSelectedId(null);
-        setSelectedTextId(null);
-        event.currentTarget.style.cursor = "default";
       }
       return;
     }
 
     if (activeTool === "eraser") {
-      const hit = [...primitives].reverse().find((primitive) => hitTestPrimitive(primitive, point.x, point.y));
-      if (hit) {
-        onDeletePrimitive(hit.id);
-        setLastEraseId(hit.id);
-      }
-      setIsDrawing(true);
+      gestureRef.current = { kind: "erase" };
+      setDrawing(true);
+      eraseAt(point.x, point.y);
       return;
     }
 
-    setIsDrawing(true);
+    const start = roundPoint(point.x, point.y);
+    const id = createId();
     if (activeTool === "pen") {
-      const primitive: StrokePrimitive = {
-        id: createId(),
-        type: "pen",
-        points: [point],
-        color: strokeColor,
-        width: strokeWidth,
-        createdBy: sessionId,
-      };
-      setDraftPrimitive(primitive);
+      startDraft({ id, type: "pen", points: [start], color: strokeColor, width: strokeWidth, createdBy: sessionId }, start.x, start.y);
+    } else if (activeTool === "line" || activeTool === "arrow") {
+      startDraft({ id, type: activeTool, start, end: start, color: strokeColor, width: strokeWidth, createdBy: sessionId }, start.x, start.y);
+    } else if (activeTool === "rect") {
+      startDraft(
+        { id, type: "rect", x: start.x, y: start.y, width: 0, height: 0, stroke: strokeColor, strokeWidth, rotation: 0, createdBy: sessionId },
+        start.x,
+        start.y
+      );
+    } else if (activeTool === "ellipse") {
+      startDraft(
+        { id, type: "ellipse", cx: start.x, cy: start.y, rx: 0, ry: 0, stroke: strokeColor, strokeWidth, rotation: 0, createdBy: sessionId },
+        start.x,
+        start.y
+      );
     }
-
-    if (activeTool === "line") {
-      setDraftPrimitive({
-        id: createId(),
-        type: "line",
-        start: point,
-        end: point,
-        color: strokeColor,
-        width: strokeWidth,
-        createdBy: sessionId,
-      });
-    }
-
-    if (activeTool === "rect") {
-      setDraftPrimitive({
-        id: createId(),
-        type: "rect",
-        x: point.x,
-        y: point.y,
-        width: 0,
-        height: 0,
-        stroke: strokeColor,
-        strokeWidth: strokeWidth,
-        rotation: 0,
-        createdBy: sessionId,
-      });
-    }
-
-    if (activeTool === "ellipse") {
-      setDraftPrimitive({
-        id: createId(),
-        type: "ellipse",
-        cx: point.x,
-        cy: point.y,
-        rx: 0,
-        ry: 0,
-        stroke: strokeColor,
-        strokeWidth: strokeWidth,
-        rotation: 0,
-        createdBy: sessionId,
-      });
-    }
-
-    if (activeTool === "arrow") {
-      setDraftPrimitive({
-        id: createId(),
-        type: "arrow",
-        start: point,
-        end: point,
-        color: strokeColor,
-        width: strokeWidth,
-        createdBy: sessionId,
-      });
-    }
-
   };
-
-  const throttledCursor = useThrottle(onCursorMove, 120);
 
   const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const gesture = gestureRef.current;
     if (event.pointerType === "touch") {
       event.preventDefault();
-    }
-    if (event.pointerType === "touch") {
-      activePointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      if (activePointers.current.size >= 2 && pinchState.current) {
-        const [p1, p2] = Array.from(activePointers.current.values());
-        const midpoint = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
-        const dx = p2.x - p1.x;
-        const dy = p2.y - p1.y;
-        const scale = Math.min(
-          5,
-          Math.max(0.2, pinchState.current.startScale * (Math.hypot(dx, dy) / pinchState.current.startDistance))
-        );
-        const originX = (pinchState.current.startMidpoint.x - pinchState.current.startOffsetX) / pinchState.current.startScale;
-        const originY = (pinchState.current.startMidpoint.y - pinchState.current.startOffsetY) / pinchState.current.startScale;
-        const nextOffsetX = midpoint.x - originX * scale;
-        const nextOffsetY = midpoint.y - originY * scale;
-        setTransform({ scale, offsetX: nextOffsetX, offsetY: nextOffsetY });
+      if (touchesRef.current.has(event.pointerId)) {
+        touchesRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      }
+      if (gesture?.kind === "pinch") {
+        if (touchesRef.current.size < 2) return;
+        const [first, second] = Array.from(touchesRef.current.values());
+        const scale = clampScale(gesture.scale * (Math.hypot(second.x - first.x, second.y - first.y) / gesture.distance));
+        const boardX = (gesture.midX - gesture.offsetX) / gesture.scale;
+        const boardY = (gesture.midY - gesture.offsetY) / gesture.scale;
+        useViewStore.getState().setTransform({
+          scale,
+          offsetX: (first.x + second.x) / 2 - boardX * scale,
+          offsetY: (first.y + second.y) / 2 - boardY * scale,
+        });
         return;
       }
     }
-    const point = toCanvasPoint(event.clientX, event.clientY);
-    throttledCursor(point.x, point.y);
 
-    if (isPanning && lastPointer.current) {
-      const deltaX = event.clientX - lastPointer.current.x;
-      const deltaY = event.clientY - lastPointer.current.y;
-      setTransform((prev) => ({
-        ...prev,
-        offsetX: prev.offsetX + deltaX,
-        offsetY: prev.offsetY + deltaY,
-      }));
-      lastPointer.current = { x: event.clientX, y: event.clientY };
-      return;
-    }
+    const point = toBoard(event.clientX, event.clientY);
+    sendCursor(point.x, point.y);
+    if (!gesture) return;
 
-    if (dragTextId && dragOffset) {
-      const item = primitives.find((primitive) => primitive.id === dragTextId);
-      if (item) {
-        if (item.type === "text") {
-          onUpdatePrimitive(item.id, {
-            x: point.x - dragOffset.x,
-            y: point.y - dragOffset.y,
-          });
-        } else if (item.type === "rect" || item.type === "image") {
-          onUpdatePrimitive(item.id, {
-            x: point.x - dragOffset.x,
-            y: point.y - dragOffset.y,
-          });
-        } else if (item.type === "ellipse") {
-          onUpdatePrimitive(item.id, {
-            cx: point.x - dragOffset.x,
-            cy: point.y - dragOffset.y,
-          });
-        } else if (item.type === "line" || item.type === "arrow") {
-          const dx = point.x - dragOffset.x - item.start.x;
-          const dy = point.y - dragOffset.y - item.start.y;
-          onUpdatePrimitive(item.id, {
-            start: { x: item.start.x + dx, y: item.start.y + dy },
-            end: { x: item.end.x + dx, y: item.end.y + dy },
-          });
-        } else if (item.type === "shape3d") {
-          onUpdatePrimitive(item.id, {
-            position: { ...item.position, x: point.x - dragOffset.x, y: point.y - dragOffset.y },
-          });
-        } else if (item.type === "pen" || item.type === "eraser") {
-          const dx = point.x - dragOffset.x - item.points[0].x;
-          const dy = point.y - dragOffset.y - item.points[0].y;
-          onUpdatePrimitive(item.id, {
-            points: item.points.map((p) => ({ x: p.x + dx, y: p.y + dy, pressure: p.pressure })),
-          });
-        }
-      }
-      return;
-    }
-
-    if (activeTool === "eraser") {
-      const hit = [...primitives].reverse().find((primitive) => hitTestPrimitive(primitive, point.x, point.y));
-      if (hit && hit.id !== lastEraseId) {
-        onDeletePrimitive(hit.id);
-        setLastEraseId(hit.id);
-      }
-      return;
-    }
-
-    if (!isDrawing || !draftPrimitive) return;
-
-    if (draftPrimitive.type === "pen") {
-      const last = draftPrimitive.points[draftPrimitive.points.length - 1];
-      if (last && Math.hypot(point.x - last.x, point.y - last.y) < 1.5) {
-        return;
-      }
-      setDraftPrimitive({
-        ...draftPrimitive,
-        points: [...draftPrimitive.points, point],
+    if (gesture.kind === "pan") {
+      const { transform, setTransform } = useViewStore.getState();
+      setTransform({
+        scale: transform.scale,
+        offsetX: transform.offsetX + event.clientX - gesture.x,
+        offsetY: transform.offsetY + event.clientY - gesture.y,
       });
-    }
-
-    if (draftPrimitive.type === "line") {
-      setDraftPrimitive({ ...draftPrimitive, end: point });
-    }
-
-    if (draftPrimitive.type === "rect") {
-      const rawWidth = point.x - draftPrimitive.x;
-      const rawHeight = point.y - draftPrimitive.y;
-      const nextWidth = Math.abs(rawWidth);
-      const nextHeight = Math.abs(rawHeight);
-      setDraftPrimitive({
-        ...draftPrimitive,
-        width: nextWidth,
-        height: nextHeight,
-        x: rawWidth < 0 ? point.x : draftPrimitive.x,
-        y: rawHeight < 0 ? point.y : draftPrimitive.y,
-      });
-    }
-
-    if (draftPrimitive.type === "ellipse") {
-      setDraftPrimitive({
-        ...draftPrimitive,
-        rx: Math.abs(point.x - draftPrimitive.cx),
-        ry: Math.abs(point.y - draftPrimitive.cy),
-      });
-    }
-
-    if (draftPrimitive.type === "arrow") {
-      setDraftPrimitive({ ...draftPrimitive, end: point });
+      gesture.x = event.clientX;
+      gesture.y = event.clientY;
+    } else if (gesture.kind === "drag") {
+      gesture.moved = true;
+      onUpdatePrimitive(gesture.base.id, movedBy(gesture.base, point.x - gesture.startX, point.y - gesture.startY), true);
+    } else if (gesture.kind === "erase") {
+      eraseAt(point.x, point.y);
+    } else if (gesture.kind === "draw") {
+      extendDraft(gesture, event);
     }
   };
 
-  const handlePointerUp = (event?: React.PointerEvent<HTMLCanvasElement>) => {
-    if (event) {
+  const handlePointerUp = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
-      if (event.pointerType === "touch") {
-        activePointers.current.delete(event.pointerId);
-        if (activePointers.current.size < 2) {
-          pinchState.current = null;
-          setIsPanning(false);
-        }
-      }
     }
-    if (isPanning) {
-      setIsPanning(false);
-      lastPointer.current = null;
-      return;
-    }
-
-    if (dragTextId) {
-      setDragTextId(null);
-      setDragOffset(null);
-      if (event) {
-        event.currentTarget.style.cursor = "default";
-      }
-      return;
-    }
-
-    if (draftPrimitive) {
-      if (draftPrimitive.type === "text") {
-        return;
-      }
-      if (draftPrimitive.type === "pen" && auto3dEnabled) {
-        const converted = detectShape3d(draftPrimitive, strokeColor, sessionId);
-        if (converted) {
-          onCreatePrimitive(converted);
-          setDraftPrimitive(null);
-          setIsDrawing(false);
-          setLastEraseId(null);
-          return;
-        }
-      }
-      onCreatePrimitive(draftPrimitive);
-      setDraftPrimitive(null);
-      setIsDrawing(false);
-      setLastEraseId(null);
-    }
-  };
-
-  const handleWheel = (event: React.WheelEvent<HTMLCanvasElement>) => {
-    event.preventDefault();
-    const delta = -event.deltaY * 0.0012;
-    const scale = Math.min(5, Math.max(0.2, transform.scale * (1 + delta)));
-
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const pointerX = event.clientX - rect.left;
-    const pointerY = event.clientY - rect.top;
-    const originX = (pointerX - transform.offsetX) / transform.scale;
-    const originY = (pointerY - transform.offsetY) / transform.scale;
-
-    const nextOffsetX = pointerX - originX * scale;
-    const nextOffsetY = pointerY - originY * scale;
-
-    setTransform({ scale, offsetX: nextOffsetX, offsetY: nextOffsetY });
+    touchesRef.current.delete(event.pointerId);
+    endGesture(event.currentTarget);
   };
 
   return {
-    canvasRef,
+    sceneRef,
+    inputRef,
     containerRef,
-    transform,
-    draftPrimitive,
     selectedId,
     selectedTextId,
     setSelectedTextId,
-    setTransform,
-    setDraftPrimitive,
+    draftText,
+    changeDraftText,
+    commitDraftText,
+    cancelDraft,
     handlePointerDown,
     handlePointerMove,
     handlePointerUp,
-    handleWheel,
   };
-};
-
-const detectShape3d = (
-  stroke: StrokePrimitive,
-  color: string,
-  createdBy: string
-): Shape3DPrimitive | null => {
-  if (stroke.points.length < 10) return null;
-  const points = stroke.points;
-  let minX = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  points.forEach((point) => {
-    minX = Math.min(minX, point.x);
-    maxX = Math.max(maxX, point.x);
-    minY = Math.min(minY, point.y);
-    maxY = Math.max(maxY, point.y);
-  });
-  const width = maxX - minX;
-  const height = maxY - minY;
-  if (width < 18 || height < 18) return null;
-  const center = { x: minX + width / 2, y: minY + height / 2 };
-
-  const isClosed = (() => {
-    const first = points[0];
-    const last = points[points.length - 1];
-    const distance = Math.hypot(last.x - first.x, last.y - first.y);
-    return distance < Math.min(width, height) * 0.35;
-  })();
-
-  const simplified = simplifyStroke(points, 12);
-  const corners = simplified.filter((_, index) =>
-    index === 0 || index === simplified.length - 1 ? false : isCorner(simplified, index, 0.65)
-  );
-  const cornerCount = corners.length + (isClosed ? 1 : 0);
-
-  const avgRadius = points.reduce((sum, point) => sum + Math.hypot(point.x - center.x, point.y - center.y), 0) / points.length;
-  const radiusVariance = Math.sqrt(
-    points.reduce((sum, point) => {
-      const r = Math.hypot(point.x - center.x, point.y - center.y);
-      return sum + Math.pow(r - avgRadius, 2);
-    }, 0) / points.length
-  );
-  const circleScore = avgRadius > 0 ? radiusVariance / avgRadius : 1;
-  const aspect = width / height;
-  const area = polygonArea(points);
-  const perimeter = pathLength(points);
-  const circularity = perimeter > 0 ? (4 * Math.PI * area) / (perimeter * perimeter) : 0;
-  const isCircle =
-    isClosed &&
-    aspect > 0.8 &&
-    aspect < 1.25 &&
-    circleScore < 0.22 &&
-    circularity > 0.78;
-  if (isCircle) {
-    return {
-      id: stroke.id,
-      type: "shape3d",
-      shape: "sphere",
-      position: { x: center.x, y: center.y, z: 0 },
-      size: { x: width, y: height, z: Math.max(width, height) },
-      rotation: { x: 0, y: 0, z: 0 },
-      color,
-      createdBy,
-    };
-  }
-
-  if (isClosed && cornerCount >= 3 && cornerCount <= 5) {
-    if (cornerCount === 3 && circularity < 0.7) {
-      return {
-        id: stroke.id,
-        type: "shape3d",
-        shape: "pyramid",
-        position: { x: center.x, y: center.y, z: 0 },
-        size: { x: width, y: height, z: Math.max(width, height) * 0.9 },
-        rotation: { x: -Math.PI / 8, y: Math.PI / 8, z: 0 },
-        color,
-        createdBy,
-      };
-    }
-    if (cornerCount >= 4 && circularity < 0.78) {
-      return {
-        id: stroke.id,
-        type: "shape3d",
-        shape: "cube",
-        position: { x: center.x, y: center.y, z: 0 },
-        size: { x: width, y: height, z: Math.max(width, height) },
-        rotation: { x: -Math.PI / 10, y: Math.PI / 7, z: 0 },
-        color,
-        createdBy,
-      };
-    }
-  }
-
-  const length = pathLength(points);
-  const straightness = length > 0 ? Math.hypot(width, height) / length : 0;
-  const lineLike = straightness > 0.9 && (width > height * 4 || height > width * 4);
-  if (lineLike) {
-    const long = Math.max(width, height);
-    const short = Math.min(width, height);
-    return {
-      id: stroke.id,
-      type: "shape3d",
-      shape: "cylinder",
-      position: { x: center.x, y: center.y, z: 0 },
-      size: { x: short * 1.2, y: long, z: short * 1.2 },
-      rotation: { x: Math.PI / 2, y: 0, z: 0 },
-      color,
-      createdBy,
-    };
-  }
-
-  return null;
-};
-
-const pathLength = (points: { x: number; y: number }[]) => {
-  let length = 0;
-  for (let i = 1; i < points.length; i += 1) {
-    length += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
-  }
-  return length;
-};
-
-const polygonArea = (points: { x: number; y: number }[]) => {
-  let area = 0;
-  for (let i = 0; i < points.length; i += 1) {
-    const j = (i + 1) % points.length;
-    area += points[i].x * points[j].y - points[j].x * points[i].y;
-  }
-  return Math.abs(area) / 2;
-};
-
-const simplifyStroke = (points: { x: number; y: number }[], step: number) => {
-  const simplified: { x: number; y: number }[] = [];
-  for (let i = 0; i < points.length; i += step) {
-    simplified.push(points[i]);
-  }
-  if (simplified[simplified.length - 1] !== points[points.length - 1]) {
-    simplified.push(points[points.length - 1]);
-  }
-  return simplified;
-};
-
-const isCorner = (points: { x: number; y: number }[], index: number, threshold: number) => {
-  const prev = points[index - 1];
-  const current = points[index];
-  const next = points[index + 1];
-  if (!prev || !current || !next) return false;
-  const a = Math.hypot(current.x - prev.x, current.y - prev.y);
-  const b = Math.hypot(next.x - current.x, next.y - current.y);
-  const c = Math.hypot(next.x - prev.x, next.y - prev.y);
-  if (a === 0 || b === 0) return false;
-  const cos = (a * a + b * b - c * c) / (2 * a * b);
-  return cos < threshold;
 };

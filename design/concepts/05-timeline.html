@@ -1,0 +1,673 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Studio Board - Timeline</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --canvas: #161616;
+    --chrome: #1c1c1e;
+    --raised: #252527;
+    --raised-2: #2d2d30;
+    --line: #2f2f33;
+    --line-2: #44444a;
+    --text: #ededed;
+    --muted: #9a9aa0;
+    --lime: #c8f031;
+    --on-lime: #141414;
+    --ok: #56d98b;
+    --me: #ffc23d;
+    --r: 8px;
+    --sans: "Schibsted Grotesk", system-ui, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, monospace;
+    --dock-h: 108px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: var(--sans); font-size: 13px; line-height: 1.3; color: var(--text); background: var(--chrome);
+    overflow: hidden; -webkit-font-smoothing: antialiased;
+  }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  kbd {
+    font: 500 10.5px/1 var(--mono); min-width: 18px; height: 18px; padding: 0 5px;
+    display: inline-grid; place-items: center; border-radius: 4px;
+    background: var(--raised-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-2);
+  }
+  :focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+  .label { font: 500 10.5px/1 var(--mono); letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+  /* ---------- shell ---------- */
+  .app { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 280px; grid-template-rows: 48px minmax(0, 1fr) var(--dock-h); }
+  .topbar { grid-column: 1 / -1; position: relative; z-index: 30; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; padding: 0 12px; border-bottom: 1px solid var(--line); }
+  .stage { position: relative; min-width: 0; background: var(--canvas); overflow: hidden; }
+  .inspector { border-left: 1px solid var(--line); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+  .dock { grid-column: 1 / -1; border-top: 1px solid var(--line); display: grid; grid-template-rows: 32px minmax(0, 1fr); min-width: 0; }
+
+  /* ---------- buttons ---------- */
+  .ib {
+    position: relative; display: inline-grid; place-items: center; width: 32px; height: 30px; padding: 0;
+    border: 0; border-radius: 6px; background: transparent; color: var(--muted); transition: background 0.12s, color 0.12s;
+  }
+  .ib:hover { background: var(--raised-2); color: var(--text); }
+  .ib[aria-pressed="true"] { background: var(--lime); color: var(--on-lime); }
+  .ib:disabled { opacity: 0.35; cursor: default; background: transparent; color: var(--muted); }
+  .ib.boxed { height: 32px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); }
+  .ib.boxed:hover:not(:disabled) { background: var(--raised-2); }
+
+  .tip {
+    position: absolute; z-index: 60; top: calc(100% + 9px); left: 50%; transform: translate(-50%, -3px);
+    display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 9px; border-radius: 6px; white-space: nowrap; pointer-events: none;
+    background: var(--text); color: #141414; font: 600 12px/1 var(--sans); opacity: 0; transition: opacity 0.1s, transform 0.1s;
+  }
+  .tip kbd { background: #141414; color: var(--text); box-shadow: none; }
+  .ib:hover .tip, .ib:focus-visible .tip { opacity: 1; transform: translate(-50%, 0); transition-delay: 0.3s; }
+  .tip.up { top: auto; bottom: calc(100% + 9px); }
+  .tip.start { left: 0; transform: translate(0, -3px); }
+  .ib:hover .tip.start, .ib:focus-visible .tip.start { transform: translate(0, 0); }
+  .tip.end { left: auto; right: 0; transform: translate(0, -3px); }
+  .ib:hover .tip.end, .ib:focus-visible .tip.end { transform: translate(0, 0); }
+
+  /* ---------- top bar ---------- */
+  .crumbs { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .mark { width: 26px; height: 26px; border-radius: 6px; background: var(--lime); color: var(--on-lime); display: grid; place-items: center; flex: none; }
+  .mark svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+  .crumbs .path { color: var(--muted); white-space: nowrap; }
+  .crumbs .slash { color: var(--line-2); }
+  .crumbs input {
+    width: 124px; min-width: 0; height: 28px; padding: 0 6px; margin-left: -6px; border: 0; border-radius: 6px; background: transparent;
+    font-weight: 600; outline: 0; text-overflow: ellipsis;
+  }
+  .crumbs input:hover { background: var(--raised); }
+  .crumbs input:focus { background: var(--raised); box-shadow: inset 0 0 0 1px var(--lime); }
+  .saved { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .saved svg { width: 14px; height: 14px; color: var(--ok); }
+
+  .tools { display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: var(--r); background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
+  .tools .gap { width: 1px; height: 16px; margin: 0 4px; background: var(--line-2); flex: none; }
+
+  .right { display: flex; align-items: center; justify-content: flex-end; gap: 10px; min-width: 0; }
+  .live { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 9px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line); font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .live i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px rgba(86, 217, 139, 0.18); }
+  .live .mono { color: var(--muted); font-weight: 400; font-size: 11px; }
+  .faces { display: flex; }
+  .face {
+    width: 26px; height: 26px; border-radius: 50%; margin-left: -6px; background: var(--c); color: #141414;
+    font: 700 11px/1 var(--sans); display: grid; place-items: center; box-shadow: 0 0 0 2px var(--chrome); flex: none;
+  }
+  .face:first-child { margin-left: 0; }
+  .pop { position: relative; }
+  .pop > summary { list-style: none; }
+  .pop > summary::-webkit-details-marker { display: none; }
+  .pop[open] > summary { background: var(--raised-2); color: var(--text); }
+  .menu {
+    position: absolute; z-index: 60; top: calc(100% + 8px); right: 0; width: 224px; padding: 4px; border-radius: var(--r);
+    background: var(--raised); box-shadow: 0 0 0 1px var(--line-2), 0 18px 40px rgba(0, 0, 0, 0.5);
+  }
+  .menu button { width: 100%; display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 8px; border: 0; border-radius: 5px; background: transparent; text-align: left; font-weight: 500; }
+  .menu button:hover { background: var(--raised-2); }
+  .menu button svg { color: var(--muted); }
+  .menu button kbd { margin-left: auto; }
+  .share {
+    display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px 0 10px; border: 0; border-radius: 6px;
+    background: var(--lime); color: var(--on-lime); font-weight: 700; font-size: 13px; transition: filter 0.12s, transform 0.12s;
+  }
+  .share:hover { filter: brightness(1.08); }
+  .share:active { transform: translateY(1px); }
+  .share svg.i { width: 16px; height: 16px; stroke-width: 1.9; }
+  .sheet-toggle { display: none; }
+
+  /* ---------- stage ---------- */
+  .sb-cursor svg { stroke: #161616; }
+  .sb-cursor span { font: 600 10.5px/1 var(--mono); color: #141414; background: var(--c); padding: 3px 6px; border-radius: 2px 4px 4px 4px; }
+  .sb-text-input { caret-color: var(--lime); }
+  .float { position: absolute; z-index: 10; display: flex; align-items: center; background: var(--chrome); border-radius: var(--r); box-shadow: inset 0 0 0 1px var(--line); }
+  .hint { top: 12px; left: 12px; gap: 8px; height: 32px; padding: 0 12px 0 7px; white-space: nowrap; max-width: calc(100% - 24px); }
+  .hint b { font-weight: 600; }
+  .hint span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+  .zoom { left: 12px; bottom: 12px; padding: 2px; gap: 1px; }
+  .zoom .pct { min-width: 52px; height: 30px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; font: 500 12px/1 var(--mono); }
+  .zoom .pct:hover { background: var(--raised-2); }
+  .zoom .gap { width: 1px; height: 16px; margin: 0 3px; background: var(--line); }
+  .coords { right: 12px; bottom: 12px; gap: 12px; height: 28px; padding: 0 10px; font: 400 11px/1 var(--mono); color: var(--muted); pointer-events: none; }
+  .coords b { font-weight: 500; color: var(--text); }
+  .toasts { position: absolute; z-index: 40; left: 50%; bottom: 16px; transform: translateX(-50%); display: grid; gap: 6px; justify-items: center; pointer-events: none; }
+  .sb-toast { padding: 8px 12px; border-radius: 6px; background: var(--text); color: #141414; font-weight: 600; font-size: 12.5px; white-space: nowrap; animation: pop 0.18s ease-out both; transition: opacity 0.25s; }
+  .sb-toast[data-leaving] { opacity: 0; }
+  @keyframes pop { from { opacity: 0; transform: translateY(6px); } }
+
+  /* ---------- inspector ---------- */
+  .sec { padding: 16px; border-bottom: 1px solid var(--line); }
+  .sec:last-child { border-bottom: 0; }
+  .sec > header { display: flex; align-items: center; justify-content: space-between; height: 18px; margin-bottom: 12px; }
+  .sec > header .keys { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11px; }
+  .swatches { display: grid; grid-template-columns: repeat(9, 24px); justify-content: space-between; }
+  .sw { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: var(--c); transition: transform 0.1s; }
+  .sw:hover { transform: scale(1.1); }
+  .sw[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--chrome), 0 0 0 3.5px var(--text); }
+  .sw.custom { position: relative; overflow: hidden; display: grid; place-items: center; background: transparent; box-shadow: inset 0 0 0 1px var(--line-2); color: var(--muted); cursor: pointer; }
+  .sw.custom:hover { color: var(--text); }
+  .sw.custom:focus-within { outline: 2px solid var(--lime); outline-offset: 2px; }
+  .sw.custom svg { width: 14px; height: 14px; }
+  .sw.custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .readout { display: flex; align-items: center; gap: 9px; height: 32px; margin-top: 12px; padding: 0 9px; border-radius: 6px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
+  .readout i { width: 14px; height: 14px; border-radius: 4px; background: var(--sb-color); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18); }
+  .readout .mono { font-size: 12px; }
+  .readout small { margin-left: auto; color: var(--muted); font-size: 11.5px; }
+
+  .preview { height: 52px; border-radius: 6px; background: var(--canvas); box-shadow: inset 0 0 0 1px var(--line); display: grid; place-items: center; }
+  .preview svg { width: 196px; height: 34px; overflow: visible; fill: none; stroke: var(--sb-color); stroke-width: var(--sb-width); stroke-linecap: round; stroke-linejoin: round; }
+  .slide { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+  .slide output { min-width: 44px; text-align: right; font: 500 12px/1 var(--mono); }
+  input[type="range"] { -webkit-appearance: none; appearance: none; flex: 1; min-width: 0; height: 20px; margin: 0; background: transparent; cursor: pointer; }
+  input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--lime) var(--fill, 10%), var(--line-2) var(--fill, 10%)); }
+  input[type="range"]::-moz-range-track { height: 4px; border-radius: 2px; background: var(--line-2); }
+  input[type="range"]::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--lime); }
+  input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: var(--text); box-shadow: 0 0 0 3px var(--chrome); }
+  input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: var(--text); box-shadow: 0 0 0 3px var(--chrome); }
+  .presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; margin-top: 10px; padding: 2px; border-radius: 6px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
+  .presets button { height: 26px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font: 500 11.5px/1 var(--mono); }
+  .presets button:hover { color: var(--text); }
+  .presets button[aria-pressed="true"] { background: var(--raised-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-2); }
+
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; }
+  .row small { display: block; margin-top: 1px; color: var(--muted); font-size: 11.5px; }
+  .switch { position: relative; width: 34px; height: 20px; padding: 0; border: 0; border-radius: 10px; background: var(--line-2); flex: none; transition: background 0.14s; }
+  .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--text); transition: transform 0.14s, background 0.14s; }
+  .switch[aria-pressed="true"] { background: var(--lime); }
+  .switch[aria-pressed="true"]::after { transform: translateX(14px); background: var(--on-lime); }
+  .wide { width: 100%; height: 34px; margin-top: 8px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 0; border-radius: 6px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); font-weight: 600; }
+  .wide:hover { background: var(--raised-2); }
+  .wide svg { color: var(--muted); }
+  .note { margin: 8px 0 0; color: var(--muted); font-size: 11.5px; text-align: center; }
+
+  .count { font: 500 10.5px/1 var(--mono); padding: 3px 6px; border-radius: 4px; background: var(--raised); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
+  .person { display: flex; align-items: center; gap: 10px; height: 34px; }
+  .person .face { width: 22px; height: 22px; margin: 0; font-size: 10px; box-shadow: none; }
+  .person small { margin-left: auto; color: var(--muted); font-size: 11.5px; }
+  .person input { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 0; border-radius: 6px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); outline: 0; font-weight: 600; }
+  .person input:focus { box-shadow: inset 0 0 0 1px var(--lime); }
+
+  /* ---------- shared history dock ---------- */
+  .dock-head { display: flex; align-items: center; gap: 12px; padding: 0 12px; border-bottom: 1px solid var(--line); min-width: 0; }
+  .dock-head p { margin: 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .legend { margin-left: auto; display: flex; align-items: center; gap: 14px; font-size: 12px; white-space: nowrap; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 8px; height: 8px; border-radius: 2px; background: var(--c); }
+  .steps { font: 500 11px/1 var(--mono); padding: 4px 7px; border-radius: 4px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); white-space: nowrap; }
+  .steps b { font-weight: 600; color: var(--lime); }
+  .dock-body { display: grid; grid-template-columns: 252px minmax(0, 1fr); min-height: 0; }
+  .transport { display: flex; align-items: center; gap: 6px; padding: 0 12px; border-right: 1px solid var(--line); min-width: 0; }
+  .transport .what { min-width: 0; padding-left: 6px; }
+  .transport .what div { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .transport .what small { display: block; margin-top: 3px; color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .track { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; display: flex; align-items: center; touch-action: pan-x; }
+  .track::-webkit-scrollbar { display: none; }
+  .track-inner { position: relative; display: flex; align-items: center; gap: 6px; padding: 0 28px 0 16px; height: 100%; }
+  .op {
+    position: relative; flex: none; width: 76px; height: 50px; padding: 7px 8px 7px 12px; border: 0; border-radius: 6px; text-align: left;
+    background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); display: grid; grid-template-columns: 1fr auto; grid-template-rows: 1fr auto; align-items: start;
+    transition: background 0.12s, transform 0.12s;
+  }
+  .op::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; border-radius: 6px 0 0 6px; background: var(--c); }
+  .op svg.i { width: 16px; height: 16px; color: var(--c); }
+  .op .n { font: 500 10px/1 var(--mono); color: var(--muted); padding-top: 2px; }
+  .op .who { grid-column: 1 / -1; font-size: 11.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .op:hover { background: var(--raised-2); }
+  .op[aria-current="step"] { background: var(--raised-2); box-shadow: inset 0 0 0 1px var(--line-2); }
+  .op[data-future="true"] { background: transparent; box-shadow: none; outline: 1px dashed var(--line-2); outline-offset: -1px; }
+  .op[data-future="true"]::before { opacity: 0.35; }
+  .op[data-future="true"] svg.i, .op[data-future="true"] .who { color: var(--muted); }
+  .op[data-future="true"]:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+  .op.origin { width: 44px; padding: 0; display: grid; place-items: center; grid-template: none; background: transparent; box-shadow: none; outline: 1px dashed var(--line-2); outline-offset: -1px; color: var(--muted); }
+  .op.origin::before { display: none; }
+  .op.origin:hover { color: var(--text); background: var(--raised); }
+  .op.origin:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+  .op.origin svg.i { color: inherit; }
+  .op.fresh { animation: land 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+  @keyframes land { from { opacity: 0; transform: translateX(-10px); } }
+  .playhead { position: absolute; top: 5px; bottom: 5px; left: 0; width: 2px; margin-left: -1px; background: var(--lime); border-radius: 1px; pointer-events: none; transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .playhead::before { content: ""; position: absolute; top: -1px; left: -4px; border: 5px solid transparent; border-top: 6px solid var(--lime); border-bottom: 0; }
+  .tl-tip {
+    position: fixed; z-index: 80; padding: 8px 10px; border-radius: 6px; background: var(--text); color: #141414; pointer-events: none;
+    font-size: 12.5px; font-weight: 600; white-space: nowrap; opacity: 0; transform: translate(-50%, 4px); transition: opacity 0.1s, transform 0.1s;
+  }
+  .tl-tip[data-show="true"] { opacity: 1; transform: translate(-50%, 0); }
+  .tl-tip .top { display: flex; align-items: center; gap: 7px; }
+  .tl-tip i { width: 8px; height: 8px; border-radius: 2px; background: var(--c); box-shadow: 0 0 0 1px rgba(20, 20, 20, 0.25); }
+  .tl-tip time { font: 500 11px/1 var(--mono); color: #55555b; }
+  .tl-tip small { display: block; margin-top: 5px; font-size: 11.5px; font-weight: 500; color: #45454a; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+
+  @media (max-width: 1180px) { .saved, .live .mono { display: none; } .dock-head p { display: none; } }
+  @media (max-width: 980px) { .crumbs .path, .crumbs .slash, .live { display: none; } .crumbs input { margin-left: 0; } }
+
+  @media (max-width: 720px) {
+    :root { --dock-h: 96px; }
+    .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) var(--dock-h); }
+    .topbar { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 48px 46px; gap: 0 8px; padding: 0 10px; }
+    .tools { grid-column: 1 / -1; grid-row: 2; align-self: start; justify-content: space-between; overflow-x: auto; scrollbar-width: none; }
+    .tools .ib { width: 36px; height: 34px; flex: none; }
+    .tools .tip, .faces { display: none; }
+    .tools .gap { margin: 0 1px; }
+    .right { gap: 6px; }
+    .share { width: 34px; height: 32px; padding: 0; justify-content: center; }
+    .share span { display: none; }
+    .sheet-toggle { display: inline-grid; }
+    .sheet-toggle[aria-expanded="true"] { background: var(--raised-2); color: var(--lime); box-shadow: inset 0 0 0 1px var(--lime); }
+    .crumbs input { width: 100%; max-width: 150px; }
+    .coords { display: none; }
+    .hint { height: 30px; }
+    .inspector {
+      position: fixed; z-index: 25; left: 0; right: 0; bottom: var(--dock-h); max-height: min(60%, 460px); border-left: 0; border-top: 1px solid var(--line-2);
+      border-radius: 14px 14px 0 0; background: var(--chrome); box-shadow: 0 -18px 40px rgba(0, 0, 0, 0.55);
+      transform: translateY(calc(100% + var(--dock-h))); visibility: hidden; transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s 0.24s;
+    }
+    .app[data-sheet="open"] .inspector { transform: none; visibility: visible; transition-delay: 0s; }
+    .inspector::before { content: ""; display: block; width: 36px; height: 4px; margin: 8px auto 0; border-radius: 2px; background: var(--line-2); }
+    .sec { padding: 14px 16px; }
+    .swatches { grid-template-columns: repeat(9, 30px); }
+    .sw { width: 30px; height: 30px; }
+    .dock { position: relative; z-index: 26; background: var(--chrome); }
+    .legend { display: none; }
+    .steps { margin-left: auto; }
+    .dock-body { grid-template-columns: auto minmax(0, 1fr); }
+    .transport { padding: 0 8px 0 10px; }
+    .transport .what { display: none; }
+    .transport .ib { width: 36px; height: 36px; }
+    .track-inner { padding: 0 28px 0 12px; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-select" viewBox="0 0 20 20"><path d="M4.5 3.5l4.6 12 1.8-4.9 4.9-1.8z" /></symbol>
+    <symbol id="i-pen" viewBox="0 0 20 20"><path d="M3.5 16.5l1-3.8 8.9-8.9a1.6 1.6 0 0 1 2.3 0l.5.5a1.6 1.6 0 0 1 0 2.3l-8.9 8.9z" /><path d="M11.8 5.4l2.8 2.8" /></symbol>
+    <symbol id="i-eraser" viewBox="0 0 20 20"><path d="M9 16.5h7.5" /><path d="M3.6 11.6l7.3-7.3a1.5 1.5 0 0 1 2.1 0l3 3a1.5 1.5 0 0 1 0 2.1l-7.1 7.1H6.4l-2.8-2.8a1.5 1.5 0 0 1 0-2.1z" /><path d="M7.3 7.9l5 5" /></symbol>
+    <symbol id="i-line" viewBox="0 0 20 20"><path d="M4 16L16 4" /></symbol>
+    <symbol id="i-rect" viewBox="0 0 20 20"><rect x="3.5" y="4.5" width="13" height="11" rx="1.5" /></symbol>
+    <symbol id="i-ellipse" viewBox="0 0 20 20"><ellipse cx="10" cy="10" rx="6.8" ry="5.6" /></symbol>
+    <symbol id="i-arrow" viewBox="0 0 20 20"><path d="M4.5 15.5l11-11" /><path d="M9 4.5h6.5V11" /></symbol>
+    <symbol id="i-text" viewBox="0 0 20 20"><path d="M4.5 6.5v-2h11v2" /><path d="M10 4.5v11" /><path d="M8 15.5h4" /></symbol>
+    <symbol id="i-undo" viewBox="0 0 20 20"><path d="M7.5 4.5L4 8l3.5 3.5" /><path d="M4 8h7.5a4.25 4.25 0 0 1 0 8.5H9" /></symbol>
+    <symbol id="i-redo" viewBox="0 0 20 20"><path d="M12.5 4.5L16 8l-3.5 3.5" /><path d="M16 8H8.5a4.25 4.25 0 0 0 0 8.5H11" /></symbol>
+    <symbol id="i-image" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="2" /><circle cx="7.2" cy="8" r="1.3" /><path d="M3.5 14.2l3.8-3.6 3 2.7 2.5-2.2 3.7 3.4" /></symbol>
+    <symbol id="i-export" viewBox="0 0 20 20"><path d="M10 3.5v9" /><path d="M6.5 9l3.5 3.5L13.5 9" /><path d="M4 16h12" /></symbol>
+    <symbol id="i-link" viewBox="0 0 20 20"><path d="M8.6 11.4a3 3 0 0 0 4.2 0l2.6-2.6a3 3 0 0 0-4.2-4.2l-.9.9" /><path d="M11.4 8.6a3 3 0 0 0-4.2 0l-2.6 2.6a3 3 0 0 0 4.2 4.2l.9-.9" /></symbol>
+    <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4.5v11M4.5 10h11" /></symbol>
+    <symbol id="i-minus" viewBox="0 0 20 20"><path d="M4.5 10h11" /></symbol>
+    <symbol id="i-fit" viewBox="0 0 20 20"><path d="M4 7.5V4h3.5M16 7.5V4h-3.5M4 12.5V16h3.5M16 12.5V16h-3.5" /></symbol>
+    <symbol id="i-grid" viewBox="0 0 20 20"><rect x="3.5" y="3.5" width="13" height="13" rx="1.5" /><path d="M3.5 10h13M10 3.5v13" /></symbol>
+    <symbol id="i-check" viewBox="0 0 20 20"><path d="M4.5 10.5l3.5 3.5 7.5-8" /></symbol>
+    <symbol id="i-sliders" viewBox="0 0 20 20"><path d="M4 6.5h6M14 6.5h2M4 13.5h2M10 13.5h6" /><circle cx="12" cy="6.5" r="2" /><circle cx="8" cy="13.5" r="2" /></symbol>
+    <symbol id="i-origin" viewBox="0 0 20 20"><path d="M6 3.5v13" /><path d="M14.5 5.5L9 10l5.5 4.5z" /></symbol>
+  </defs>
+</svg>
+
+<div class="app" id="app">
+  <header class="topbar">
+    <div class="crumbs">
+      <div class="mark" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M2 5h5M2 11h9M10.5 2.5v11" /></svg></div>
+      <span class="path">Reviews</span><span class="slash" aria-hidden="true">/</span>
+      <input value="Pricing review" aria-label="Board name" spellcheck="false" />
+      <span class="saved"><svg class="i"><use href="#i-check" /></svg>Saved</span>
+    </div>
+
+    <nav class="tools" aria-label="Tools">
+      <button class="ib" data-tool="select" aria-label="Select"><svg class="i"><use href="#i-select" /></svg><span class="tip">Select<kbd>V</kbd></span></button>
+      <button class="ib" data-tool="pen" aria-label="Pen"><svg class="i"><use href="#i-pen" /></svg><span class="tip">Pen<kbd>P</kbd></span></button>
+      <button class="ib" data-tool="eraser" aria-label="Eraser"><svg class="i"><use href="#i-eraser" /></svg><span class="tip">Eraser<kbd>E</kbd></span></button>
+      <span class="gap"></span>
+      <button class="ib" data-tool="line" aria-label="Line"><svg class="i"><use href="#i-line" /></svg><span class="tip">Line<kbd>L</kbd></span></button>
+      <button class="ib" data-tool="arrow" aria-label="Arrow"><svg class="i"><use href="#i-arrow" /></svg><span class="tip">Arrow<kbd>A</kbd></span></button>
+      <button class="ib" data-tool="rect" aria-label="Rectangle"><svg class="i"><use href="#i-rect" /></svg><span class="tip">Rectangle<kbd>R</kbd></span></button>
+      <button class="ib" data-tool="ellipse" aria-label="Ellipse"><svg class="i"><use href="#i-ellipse" /></svg><span class="tip">Ellipse<kbd>O</kbd></span></button>
+      <span class="gap"></span>
+      <button class="ib" data-tool="text" aria-label="Text"><svg class="i"><use href="#i-text" /></svg><span class="tip">Text<kbd>T</kbd></span></button>
+    </nav>
+
+    <div class="right">
+      <span class="live" title="Connected to the board"><i></i>Live<span class="mono">24 ms</span></span>
+      <div class="faces" aria-label="4 people on this board" role="img">
+        <span class="face" style="--c:var(--me)" data-me-face>Y</span>
+        <span class="face" style="--c:#ff8fc2">M</span>
+        <span class="face" style="--c:#5aa9ff">R</span>
+        <span class="face" style="--c:#56d98b">J</span>
+      </div>
+      <button class="ib boxed sheet-toggle" id="sheet-toggle" aria-label="Ink, stroke and board settings" aria-expanded="false" aria-controls="inspector"><svg class="i"><use href="#i-sliders" /></svg></button>
+      <details class="pop">
+        <summary class="ib boxed" aria-label="Export"><svg class="i"><use href="#i-export" /></svg><span class="tip end">Export</span></summary>
+        <div class="menu">
+          <button data-action="export"><svg class="i"><use href="#i-export" /></svg>PNG<kbd>Ctrl S</kbd></button>
+          <button data-action="export-grid"><svg class="i"><use href="#i-grid" /></svg>PNG with grid</button>
+        </div>
+      </details>
+      <button class="share" data-action="share" aria-label="Share board link"><svg class="i"><use href="#i-link" /></svg><span>Share</span></button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <canvas data-sb-canvas aria-label="Board canvas"></canvas>
+    <div data-sb-cursors></div>
+    <div class="float hint"><kbd data-bind="key">P</kbd><b data-bind="tool">Pen</b><span data-bind="hint"></span></div>
+    <div class="float zoom">
+      <button class="ib" data-action="zoom-out" aria-label="Zoom out"><svg class="i"><use href="#i-minus" /></svg><span class="tip up start">Zoom out<kbd>-</kbd></span></button>
+      <button class="pct" data-action="zoom-reset" data-bind="zoom" aria-label="Reset zoom to 100%">100%</button>
+      <button class="ib" data-action="zoom-in" aria-label="Zoom in"><svg class="i"><use href="#i-plus" /></svg><span class="tip up">Zoom in<kbd>+</kbd></span></button>
+      <span class="gap"></span>
+      <button class="ib" data-action="zoom-fit" aria-label="Fit board to screen"><svg class="i"><use href="#i-fit" /></svg><span class="tip up">Fit to screen<kbd>F</kbd></span></button>
+    </div>
+    <div class="float coords" aria-hidden="true"><span>X <b data-bind="x">0</b></span><span>Y <b data-bind="y">0</b></span><span><b data-bind="objects">9</b> objects</span></div>
+    <div class="toasts" data-sb-toasts></div>
+  </main>
+
+  <aside class="inspector" id="inspector" aria-label="Inspector">
+    <section class="sec">
+      <header><span class="label">Ink</span><span class="keys"><kbd>1</kbd>to<kbd>8</kbd></span></header>
+      <div class="swatches" role="group" aria-label="Ink colour">
+        <button class="sw" data-color="#F2F2F2" style="--c:#f2f2f2" aria-label="Chalk"></button>
+        <button class="sw" data-color="#FF6A5C" style="--c:#ff6a5c" aria-label="Red"></button>
+        <button class="sw" data-color="#5AA9FF" style="--c:#5aa9ff" aria-label="Blue"></button>
+        <button class="sw" data-color="#56D98B" style="--c:#56d98b" aria-label="Green"></button>
+        <button class="sw" data-color="#FFC23D" style="--c:#ffc23d" aria-label="Amber"></button>
+        <button class="sw" data-color="#B592FF" style="--c:#b592ff" aria-label="Lilac"></button>
+        <button class="sw" data-color="#FF8FC2" style="--c:#ff8fc2" aria-label="Pink"></button>
+        <button class="sw" data-color="#3FD4C8" style="--c:#3fd4c8" aria-label="Teal"></button>
+        <label class="sw custom" aria-label="Custom colour"><svg class="i"><use href="#i-plus" /></svg><input type="color" data-color-input value="#f2f2f2" /></label>
+      </div>
+      <div class="readout"><i></i><span class="mono" data-bind="color">#F2F2F2</span><small>applies to new marks</small></div>
+    </section>
+
+    <section class="sec">
+      <header><span class="label">Stroke</span><span class="keys"><kbd>[</kbd><kbd>]</kbd></span></header>
+      <div class="preview" aria-hidden="true"><svg viewBox="0 0 196 34"><path d="M6 22c14-18 26-18 38-4s22 12 34-2 22-12 34 2 22 14 34 0 28-12 44 2" /></svg></div>
+      <div class="slide">
+        <input type="range" min="1" max="16" step="0.5" value="2.5" data-width-input id="width-range" aria-label="Stroke width" />
+        <output class="mono" data-bind="width" for="width-range">2.5px</output>
+      </div>
+      <div class="presets" role="group" aria-label="Stroke presets">
+        <button data-width="1.5" aria-label="Fine, 1.5 pixels">1.5</button>
+        <button data-width="2.5" aria-label="Medium, 2.5 pixels">2.5</button>
+        <button data-width="4" aria-label="Bold, 4 pixels">4</button>
+        <button data-width="7" aria-label="Marker, 7 pixels">7</button>
+      </div>
+    </section>
+
+    <section class="sec">
+      <header><span class="label">Board</span></header>
+      <div class="row"><div>Grid<small>Dots every 20 units</small></div><button class="switch" data-action="toggle-grid" aria-label="Grid"></button></div>
+      <div class="row" style="margin-top:6px"><div>Auto 3D<small>Closed shapes lift into 3D</small></div><button class="switch" data-action="toggle-3d" aria-label="Auto 3D"></button></div>
+      <button class="wide" data-action="upload" style="margin-top:14px"><svg class="i"><use href="#i-image" /></svg>Add image</button>
+      <p class="note">or drop a file anywhere on the board</p>
+    </section>
+
+    <section class="sec">
+      <header><span class="label">People</span><span class="count"><span data-bind="peers">4</span> live</span></header>
+      <div class="person"><span class="face" style="--c:var(--me)" data-me-face>Y</span><input data-name-input value="You" maxlength="80" aria-label="Your name" /></div>
+      <div class="person"><span class="face" style="--c:#ff8fc2">M</span>Maya<small>annotating</small></div>
+      <div class="person"><span class="face" style="--c:#5aa9ff">R</span>Ravi<small>viewing</small></div>
+      <div class="person"><span class="face" style="--c:#56d98b">J</span>Jun<small>drawing</small></div>
+    </section>
+  </aside>
+
+  <footer class="dock" aria-label="Shared history">
+    <div class="dock-head">
+      <span class="label">Shared history</span>
+      <p>One history for everyone. Undo reverses the latest change, whoever made it.</p>
+      <div class="legend" aria-hidden="true">
+        <span><i style="--c:var(--me)"></i><span data-bind="me">You</span></span>
+        <span><i style="--c:#ff8fc2"></i>Maya</span>
+        <span><i style="--c:#5aa9ff"></i>Ravi</span>
+        <span><i style="--c:#56d98b"></i>Jun</span>
+      </div>
+      <span class="steps" aria-live="polite"><b id="step-now">9</b> of <span id="step-all">9</span></span>
+    </div>
+    <div class="dock-body">
+      <div class="transport">
+        <button class="ib boxed" data-action="undo" aria-label="Undo"><svg class="i"><use href="#i-undo" /></svg><span class="tip up start">Undo<kbd>Ctrl Z</kbd></span></button>
+        <button class="ib boxed" data-action="redo" aria-label="Redo"><svg class="i"><use href="#i-redo" /></svg><span class="tip up start">Redo<kbd>Ctrl Shift Z</kbd></span></button>
+        <div class="what"><div data-bind="undo-label" aria-live="polite">Undo</div><small data-bind="redo-label">Nothing to redo</small></div>
+      </div>
+      <div class="track" id="track" role="toolbar" aria-label="History steps. Arrow keys move, Enter rewinds or replays to a step." aria-orientation="horizontal">
+        <div class="track-inner" id="track-inner"><div class="playhead" id="playhead" aria-hidden="true"></div></div>
+      </div>
+    </div>
+  </footer>
+</div>
+
+<div class="tl-tip" id="tl-tip" role="tooltip"></div>
+
+<script>
+  window.SB_CONFIG = {
+    ink: "#F2F2F2",
+    palette: ["#F2F2F2", "#FF6A5C", "#5AA9FF", "#56D98B", "#FFC23D", "#B592FF", "#FF8FC2", "#3FD4C8"],
+    grid: "dots",
+    gridColor: "rgba(255,255,255,0.12)",
+    gridMajor: "rgba(255,255,255,0.26)",
+    selection: "#C8F031",
+    handleFill: "#161616",
+    canvasBg: "#161616",
+    textFont: '"Schibsted Grotesk", system-ui, sans-serif',
+    me: { name: "You", color: "#FFC23D" },
+    peers: [{ name: "Maya", color: "#FF8FC2" }, { name: "Ravi", color: "#5AA9FF" }, { name: "Jun", color: "#56D98B" }],
+    fitPadding: { top: 72, right: 64, bottom: 72, left: 64 },
+    fitPaddingCompact: { top: 58, right: 18, bottom: 60, left: 18 },
+  };
+</script>
+<script src="./engine.js"></script>
+<script>
+  const app = document.getElementById("app");
+  const track = document.getElementById("track");
+  const inner = document.getElementById("track-inner");
+  const playhead = document.getElementById("playhead");
+  const tip = document.getElementById("tl-tip");
+  const stepNow = document.getElementById("step-now");
+  const stepAll = document.getElementById("step-all");
+  const range = document.getElementById("width-range");
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* ---------- shared history track ---------- */
+
+  const GLYPH = { pen: "pen", line: "line", rect: "rect", ellipse: "ellipse", arrow: "arrow", text: "text", image: "image" };
+  const glyph = (op) => (op.kind === "remove" ? "eraser" : op.kind === "move" ? "select" : GLYPH[op.prim.type] || "pen");
+  const ago = (at) => {
+    const minutes = Math.round((Date.now() - at) / 60000);
+    if (minutes < 1) return "just now";
+    return minutes < 60 ? `${minutes}m ago` : `${Math.floor(minutes / 60)}h ago`;
+  };
+  const sentence = (op) => { const d = SB.describe(op); return `${d.who} ${d.noun === "text" ? `${d.verb} text` : d.text}`; };
+
+  let drawn = [];      // history entries currently in the DOM, to tell a new entry from a moved playhead
+  let drawnName = "";
+  let lastPtr = -1;
+  let settled = false; // the first paint jumps straight to the playhead, later moves glide
+
+  const cells = () => inner.querySelectorAll("[data-i]");
+
+  const build = (state) => {
+    const grew = state.history.length === drawn.length + 1 && drawn.every((op, i) => op === state.history[i]);
+    for (const el of [...cells()]) el.remove();
+    const origin = document.createElement("button");
+    origin.className = "op origin";
+    origin.dataset.i = "0";
+    origin.setAttribute("aria-label", "Step 0: empty board");
+    origin.innerHTML = '<svg class="i"><use href="#i-origin" /></svg>';
+    inner.appendChild(origin);
+    state.history.forEach((op, i) => {
+      const el = document.createElement("button");
+      el.className = "op";
+      el.dataset.i = String(i + 1);
+      el.style.setProperty("--c", op.author.color);
+      el.innerHTML = `<svg class="i"><use href="#i-${glyph(op)}" /></svg><span class="n">${String(i + 1).padStart(2, "0")}</span><span class="who"></span>`;
+      el.querySelector(".who").textContent = op.author.name;
+      el.setAttribute("aria-label", `Step ${i + 1}: ${sentence(op)}, ${ago(op.at)}`);
+      if (grew && i === state.history.length - 1) el.classList.add("fresh");
+      inner.appendChild(el);
+    });
+    drawn = state.history.slice();
+    drawnName = SB.config.me.name;
+  };
+
+  const place = (state, moved) => {
+    const all = cells();
+    all.forEach((el) => {
+      const i = Number(el.dataset.i);
+      if (i > 0) el.dataset.future = String(i > state.ptr);
+      if (i === state.ptr) el.setAttribute("aria-current", "step"); else el.removeAttribute("aria-current");
+      el.tabIndex = i === state.ptr ? 0 : -1;
+    });
+    const at = all[state.ptr];
+    if (!at) return;
+    const x = at.offsetLeft + at.offsetWidth + 3;
+    playhead.style.transform = `translateX(${x}px)`;
+    stepNow.textContent = String(state.ptr);
+    stepAll.textContent = String(state.history.length);
+    if (!moved) return;
+    const left = x - 60, right = x + 60;
+    const behavior = reduce || !settled ? "auto" : "smooth";
+    if (left < track.scrollLeft) track.scrollTo({ left: Math.max(0, left), behavior });
+    else if (right > track.scrollLeft + track.clientWidth) track.scrollTo({ left: right - track.clientWidth, behavior });
+  };
+
+  SB.on((state) => {
+    const same = state.history.length === drawn.length && drawn.every((op, i) => op === state.history[i]) && drawnName === SB.config.me.name;
+    if (!same) {
+      const hadFocus = inner.contains(document.activeElement);
+      build(state);
+      if (hadFocus) cells()[state.ptr]?.focus();
+    }
+    place(state, !same || state.ptr !== lastPtr);
+    lastPtr = state.ptr;
+    range.style.setProperty("--fill", `${((state.width - 1) / 15) * 100}%`);
+  });
+
+  // Keep the playhead in view when the dock changes width (window resize, phone rotation).
+  new ResizeObserver(() => { const was = settled; settled = false; place(SB.state, true); settled = was; }).observe(track);
+
+  const jump = (el) => {
+    const i = Number(el.dataset.i);
+    if (i !== SB.state.ptr) SB.jumpTo(i);
+  };
+
+  // Press a step to rewind or replay to it, keep dragging to scrub.
+  let scrubbing = false;
+  track.addEventListener("pointerdown", (event) => {
+    const el = event.target.closest("[data-i]");
+    if (!el || event.button !== 0) return;
+    scrubbing = event.pointerType === "mouse";
+    jump(el);
+    showTip(el);
+  });
+  window.addEventListener("pointermove", (event) => {
+    if (!scrubbing) return;
+    const el = document.elementFromPoint(event.clientX, event.clientY)?.closest?.("[data-i]");
+    if (el && inner.contains(el)) { jump(el); showTip(el); }
+  });
+  const stopScrub = () => { scrubbing = false; };
+  window.addEventListener("pointerup", stopScrub);
+  window.addEventListener("pointercancel", stopScrub);
+
+  track.addEventListener("keydown", (event) => {
+    const el = event.target.closest("[data-i]");
+    if (!el) return;
+    const all = [...cells()];
+    const at = all.indexOf(el);
+    let to = null;
+    if (event.key === "ArrowRight") to = all[Math.min(all.length - 1, at + 1)];
+    else if (event.key === "ArrowLeft") to = all[Math.max(0, at - 1)];
+    else if (event.key === "Home") to = all[0];
+    else if (event.key === "End") to = all[all.length - 1];
+    else if (event.key === "Enter" || event.key === " ") { jump(el); showTip(el); }
+    else return;
+    if (to) to.focus();
+    event.preventDefault();
+    event.stopPropagation();
+  });
+
+  /* ---------- history tooltip ---------- */
+
+  function showTip(el) {
+    const i = Number(el.dataset.i);
+    const state = SB.state;
+    const rect = el.getBoundingClientRect();
+    tip.textContent = "";
+    const top = document.createElement("div");
+    top.className = "top";
+    const note = document.createElement("small");
+    if (i === 0) {
+      top.textContent = "Empty board";
+      note.textContent = state.ptr === 0 ? "You are here" : "Click to rewind everything";
+    } else {
+      const op = state.history[i - 1];
+      if (!op) return;
+      const dot = document.createElement("i");
+      dot.style.setProperty("--c", op.author.color);
+      const time = document.createElement("time");
+      time.textContent = ago(op.at);
+      top.append(dot, sentence(op), time);
+      note.textContent = i === state.ptr ? "The board is here" : i > state.ptr ? "Click to replay up to here" : "Click to rewind to here";
+    }
+    tip.append(top, note);
+    const half = tip.offsetWidth / 2;
+    const x = Math.max(half + 8, Math.min(window.innerWidth - half - 8, rect.left + rect.width / 2));
+    tip.style.left = `${x}px`;
+    tip.style.top = `${rect.top - tip.offsetHeight - 10}px`;
+    tip.dataset.show = "true";
+  }
+  const hideTip = () => { tip.dataset.show = "false"; };
+  inner.addEventListener("pointerover", (event) => { const el = event.target.closest("[data-i]"); if (el) showTip(el); });
+  inner.addEventListener("pointerleave", () => { if (!inner.contains(document.activeElement)) hideTip(); });
+  inner.addEventListener("focusin", (event) => { const el = event.target.closest("[data-i]"); if (el) showTip(el); });
+  inner.addEventListener("focusout", hideTip);
+  track.addEventListener("scroll", hideTip, { passive: true });
+
+  /* ---------- chrome ---------- */
+
+  // The engine treats Space as "hold to pan". Keep it from swallowing Space on focused controls.
+  document.body.addEventListener("keydown", (event) => {
+    if (event.key === " " && event.target.closest("button, summary, [role='switch']")) event.stopPropagation();
+  });
+
+  document.addEventListener("pointerdown", (event) => {
+    for (const pop of document.querySelectorAll("details.pop[open]")) if (!pop.contains(event.target)) pop.open = false;
+  });
+  for (const item of document.querySelectorAll(".menu button")) item.addEventListener("click", () => { item.closest("details").open = false; });
+
+  const sheetToggle = document.getElementById("sheet-toggle");
+  const setSheet = (open) => {
+    app.dataset.sheet = open ? "open" : "closed";
+    sheetToggle.setAttribute("aria-expanded", String(open));
+  };
+  sheetToggle.addEventListener("click", () => setSheet(app.dataset.sheet !== "open"));
+  document.querySelector("[data-sb-canvas]").addEventListener("pointerdown", () => setSheet(false));
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    for (const pop of document.querySelectorAll("details.pop[open]")) pop.open = false;
+    setSheet(false);
+  });
+
+  const faces = document.querySelectorAll("[data-me-face]");
+  document.querySelector("[data-name-input]").addEventListener("input", (event) => {
+    for (const face of faces) face.textContent = (event.target.value.trim()[0] || "Y").toUpperCase();
+  });
+
+  // #t=5 opens the board rewound to step 5, #sheet opens the settings sheet on small screens.
+  const step = window.location.hash.match(/t=(\d+)/);
+  if (step) SB.jumpTo(Number(step[1]));
+  if (window.location.hash.includes("sheet")) setSheet(true);
+  window.requestAnimationFrame(() => { settled = true; });
+</script>
+</body>
+</html>
