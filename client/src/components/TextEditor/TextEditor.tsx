@@ -55,7 +55,12 @@ export const TextEditor = ({ primitive, onChange, onCommit }: TextEditorProps) =
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
-      textareaRef.current?.focus();
+      const textarea = textareaRef.current;
+      if (!textarea) return;
+      textarea.focus();
+      // Reopened text continues where it ends rather than in front of it.
+      const end = textarea.value.length;
+      textarea.setSelectionRange(end, end);
     });
     return () => window.cancelAnimationFrame(frame);
   }, []);
@@ -70,8 +75,11 @@ export const TextEditor = ({ primitive, onChange, onCommit }: TextEditorProps) =
   };
 
   useEffect(() => {
+    // The listener captures so it commits before the canvas handles the same press.
+    // That handler replaces or closes this editor, and React unmounts it before a
+    // bubbling window listener would run, which lost whatever had been typed.
     // React runs this effect inside the pointerdown that placed the text, so that
-    // same event would reach the listener below and close the editor at once.
+    // same event must not close the editor it just opened.
     const openedAt = performance.now();
     const handlePointerDown = (event: PointerEvent) => {
       if (event.timeStamp <= openedAt) return;
@@ -92,9 +100,9 @@ export const TextEditor = ({ primitive, onChange, onCommit }: TextEditorProps) =
       onCommitRef.current(currentId);
     };
 
-    window.addEventListener("pointerdown", handlePointerDown, false);
+    window.addEventListener("pointerdown", handlePointerDown, true);
     return () => {
-      window.removeEventListener("pointerdown", handlePointerDown, false);
+      window.removeEventListener("pointerdown", handlePointerDown, true);
     };
   }, []);
 
